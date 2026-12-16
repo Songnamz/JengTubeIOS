@@ -1,0 +1,22 @@
+ytm-mobile-topbar-renderer, header.mobile-topbar-header, .mobile-topbar-header, #header-bar,
+ytm-pivot-bar-renderer, .pivot-bar, ytm-mealbar-promo-renderer, .mealbar-promo-renderer,
+ytm-upsell-dialog-renderer, ytm-statement-banner-renderer, ytm-promoted-sparkles-web-renderer,
+ytm-promoted-video-renderer, ytm-companion-ad-renderer, ad-slot-renderer, ytm-ad-slot-renderer,
+ytm-paid-content-overlay-renderer, .ytp-ad-overlay-container, .ytp-ad-image-overlay,
+ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2,
+ytm-reel-item-renderer, a[href^="/shorts"], .fullscreen-icon, .ytp-fullscreen-button,
+.ytp-settings-button, .player-settings-icon, button[aria-label="Settings"], ytm-player-settings-icon,
+ytm-engagement-panel, .watch-below-the-player, ytm-single-column-watch-next-results-renderer
+{ display: none !important; }
+html, body { background: #000 !important; overflow: hidden !important; }
+#player-container-id, ytm-watch .player-container, .player-container {
+  position: fixed !important; top: 0 !important; left: 0 !important;
+  width: 100vw !important; height: 100vh !important; max-height: none !important;
+  margin: 0 !important; padding: 0 !important; z-index: 2147483646 !important; background: #000 !important;
+}
+#player, .player-size, #movie_player, .html5-video-player, .html5-video-container {
+  width: 100% !important; height: 100% !important; max-height: none !important; padding: 0 !important;
+}
+video.video-stream, video.html5-main-video {
+  width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; object-fit: contain !important;
+}

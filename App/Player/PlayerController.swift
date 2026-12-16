@@ -1,0 +1,743 @@
+import AVFoundation
+import AVKit
+import MediaPlayer
+import Observation
+import UIKit
+
+/// The one player for the whole app. For each video it tries, in order: the downloaded file, YouTube's
+/// HLS manifest, separate streams, and finally YouTube's own page in the web player.
+@MainActor @Observable
+final class PlayerController {
+    static let shared = PlayerController()
+
+    enum Stage: Equatable {
+        case file(URL), hls, streams, web
+    }
+
+    // MARK: What the screens show
+
+    private(set) var current: VideoItem?
+    private(set) var details: VideoDetails?
+    private(set) var stage: Stage?
+    private(set) var isPlaying = false
+    private(set) var isLoading = false
+    private(set) var position = 0.0
+    private(set) var duration = 0.0
+    private(set) var error: String?
+    private(set) var queue: [VideoItem] = []
+    private(set) var segments: [SkipSegment] = []
+    /// A part that was just skipped ("Undo").
+    private(set) var skipNotice: SkipSegment?
+    /// A part you're in that isn't skipped automatically ("Skip").
+    private(set) var offeredSegment: SkipSegment?
+    private(set) var captionTracks: [CaptionTrack] = []
+    private(set) var lines1: [CaptionLine] = []
+    private(set) var lines2: [CaptionLine] = []
+    private(set) var captionError: String?
+    private(set) var speed = 1.0
+    private(set) var loop = false
+    var expanded = false
+    var toast: String?
+
+    var isWeb: Bool { stage == .web }
+    var caption1: String? { Captions.line(at: position, in: lines1)?.text }
+    var caption2: String? { Captions.line(at: position, in: lines2)?.text }
+
+    /// Up next: your queue first, then YouTube's suggestions.
+    var upNext: [VideoItem] {
+        let hidden = FeedFilter.shared.hidden
+        return YouTubeService.unique(queue + (details?.related ?? []).filter { hidden.allows($0) })
+    }
+
+    // MARK: Internals
+
+    @ObservationIgnored let surface = PlayerSurfaceView()
+    @ObservationIgnored private let av = AVPlayer()
+    @ObservationIgnored private var web: WebPlayer?
+    @ObservationIgnored private var pip: AVPictureInPictureController?
+    @ObservationIgnored private var resolver: StreamResolver?
+    @ObservationIgnored private var stages: [Stage] = []
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var sideTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var watchdog: Task<Void, Never>?
+    @ObservationIgnored private var captionTask: Task<Void, Never>?
+    @ObservationIgnored private var statusObserver: NSKeyValueObservation?
+    @ObservationIgnored private var playObserver: NSKeyValueObservation?
+    @ObservationIgnored private var tokens: [NSObjectProtocol] = []
+    @ObservationIgnored private var resumeAt = 0.0
+    @ObservationIgnored private var wantsToPlay = false
+    @ObservationIgnored private var recoveries = 0
+    @ObservationIgnored private var skipped = Set<String>()
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
+    @ObservationIgnored private var played: [VideoItem] = []
+    @ObservationIgnored private var lastSaved = Date.distantPast
+    @ObservationIgnored private var lastTick = Date()
+    @ObservationIgnored private var watched = 0.0
+    @ObservationIgnored private var finishedCurrent = false
+    @ObservationIgnored private var triedNormalPlayer = false
+    @ObservationIgnored private var resumeAfterInterruption = false
+
+    private init() {
+        surface.playerLayer.player = av
+        surface.playerLayer.videoGravity = .resizeAspect
+        av.allowsExternalPlayback = true
+        applySettings()
+
+        if AVPictureInPictureController.isPictureInPictureSupported() {
+            pip = AVPictureInPictureController(playerLayer: surface.playerLayer)
+            pip?.canStartPictureInPictureAutomaticallyFromInline = SettingsStore.shared.value.autoPip
+        }
+        av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.nativeTick(time.seconds) }
+        }
+        playObserver = av.observe(\.timeControlStatus) { [weak self] _, _ in
+            Task { @MainActor in self?.syncNativeState() }
+        }
+        observeSystem()
+        setUpRemoteCommands()
+    }
+
+    /// After a change in Settings.
+    func applySettings() {
+        let s = SettingsStore.shared.value
+        av.audiovisualBackgroundPlaybackPolicy = s.backgroundPlay ? .continuesIfPossible : .pauses
+        pip?.canStartPictureInPictureAutomaticallyFromInline = s.autoPip
+        av.currentItem?.preferredMaximumResolution = StreamResolver.size(s.quality)
+    }
+
+    // MARK: Opening videos
+
+    func play(_ video: VideoItem, queue newQueue: [VideoItem]? = nil, expand: Bool = true) {
+        if expand { expanded = true }
+        if current?.id == video.id, stage != nil, error == nil {
+            resume()
+            return
+        }
+        if let current {
+            savePosition()
+            played.append(current)
+        }
+        if let newQueue { queue = newQueue.filter { $0.id != video.id } }
+        start(video)
+    }
+
+    private func start(_ video: VideoItem) {
+        tearDown()
+        current = video
+        queue.removeAll { $0.id == video.id }
+        details = nil
+        segments = []
+        skipped = []
+        skipNotice = nil
+        offeredSegment = nil
+        captionTracks = []
+        lines1 = []
+        lines2 = []
+        captionError = nil
+        error = nil
+        position = 0
+        duration = Double(video.durationSeconds)
+        recoveries = 0
+        finishedCurrent = false
+        triedNormalPlayer = false
+        wantsToPlay = true
+        resumeAt = 0
+        if let entry = Library.shared.entry(video.id), entry.position > 10, (entry.fraction ?? 0) < 0.95 { resumeAt = entry.position }
+        Library.shared.record(merged(video, with: Library.shared.entry(video.id)?.video), position: resumeAt)
+
+        activateAudio()
+        stages = plan(video)
+        nextStage()
+        loadExtras(video)
+        updateNowPlaying(artwork: true)
+    }
+
+    private func plan(_ video: VideoItem) -> [Stage] {
+        if let file = Downloads.shared.file(for: video.id) { return [.file(file), .hls, .streams, .web] }
+        return Library.shared.needsWebPlayer(video.id) ? [.web] : [.hls, .streams, .web]
+    }
+
+    /// Keep what an earlier visit knew when this link came without it.
+    private func merged(_ v: VideoItem, with old: VideoItem?) -> VideoItem {
+        guard let old else { return v }
+        var v = v
+        if v.title.isEmpty { v.title = old.title }
+        if v.channelName.isEmpty { v.channelName = old.channelName }
+        v.channelId = v.channelId ?? old.channelId
+        v.channelAvatar = v.channelAvatar ?? old.channelAvatar
+        v.thumbnailURL = v.thumbnailURL ?? old.thumbnailURL
+        if v.durationSeconds == 0 { v.durationSeconds = old.durationSeconds }
+        return v
+    }
+
+    private func nextStage() {
+        guard let video = current else { return }
+        watchdog?.cancel()
+        statusObserver = nil
+        guard !stages.isEmpty else {
+            stage = nil
+            isLoading = false
+            isPlaying = false
+            error = tr("This video can't be played right now.")
+            return
+        }
+        let next = stages.removeFirst()
+        stage = next
+        isLoading = true
+        surface.showWeb(next == .web ? webPlayer().view : nil)
+        if next == .web {
+            av.replaceCurrentItem(with: nil)
+            webPlayer().load(video.id, at: resumeAt)
+            startWatchdog(seconds: 40)
+            return
+        }
+        loadTask = Task { [weak self] in
+            do {
+                guard let self else { return }
+                let item = try await self.makeItem(next, video)
+                try Task.checkCancellation()
+                self.install(item)
+            } catch is CancellationError {
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                if next != .hls { ErrorLog.shared.add("Playback (\(next)) \(video.id)", error) }
+                self.nextStage()
+            }
+        }
+    }
+
+    private func makeItem(_ stage: Stage, _ video: VideoItem) async throws -> AVPlayerItem {
+        let height = SettingsStore.shared.value.quality
+        let resolver = self.resolver ?? StreamResolver(video.id)
+        self.resolver = resolver
+        switch stage {
+        case .file(let url): return AVPlayerItem(url: url)
+        case .hls:
+            triedNormalPlayer = true
+            return try await resolver.hls(maxHeight: height)
+        case .streams:
+            triedNormalPlayer = true
+            return try await resolver.streams(maxHeight: height)
+        case .web: throw StreamResolver.Failure.noStreams
+        }
+    }
+
+    private func install(_ item: AVPlayerItem) {
+        item.audioTimePitchAlgorithm = .timeDomain
+        statusObserver = item.observe(\.status) { [weak self] item, _ in
+            Task { @MainActor in self?.itemStatusChanged(item) }
+        }
+        av.replaceCurrentItem(with: item)
+        if resumeAt > 0 { av.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600)) }
+        if wantsToPlay { av.playImmediately(atRate: Float(speed)) }
+        startWatchdog(seconds: 25)
+    }
+
+    private func itemStatusChanged(_ item: AVPlayerItem) {
+        guard item === av.currentItem else { return }
+        switch item.status {
+        case .readyToPlay:
+            watchdog?.cancel()
+            if item.duration.isNumeric { duration = item.duration.seconds }
+            syncNativeState()
+            updateNowPlaying()
+        case .failed:
+            if let e = item.error { ErrorLog.shared.add("Player \(current?.id ?? "")", e) }
+            if position > resumeAt + 5 { recover() } else { nextStage() }
+        default:
+            break
+        }
+    }
+
+    /// Nothing started in time: try the next way.
+    private func startWatchdog(seconds: Double) {
+        watchdog?.cancel()
+        watchdog = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, !Task.isCancelled, self.isLoading else { return }
+            ErrorLog.shared.add("Playback \(self.current?.id ?? "")", detail: "Nothing played within \(Int(seconds)) s (\(String(describing: self.stage)))")
+            self.nextStage()
+        }
+    }
+
+    /// Playback broke part-way (an expired link, a network change): start again from the same place.
+    private func recover() {
+        guard let video = current else { return }
+        guard recoveries < 3 else {
+            nextStage()
+            return
+        }
+        recoveries += 1
+        resumeAt = position
+        resolver = nil
+        stages = plan(video)
+        nextStage()
+    }
+
+    func retry() {
+        guard let video = current else { return }
+        Library.shared.forgetWebPlayer(video.id)
+        resumeAt = position
+        error = nil
+        recoveries = 0
+        wantsToPlay = true
+        loadTask?.cancel()
+        resolver = nil
+        stages = plan(video)
+        nextStage()
+        if details == nil { loadExtras(video) }
+    }
+
+    /// Settings sheet: play this video in YouTube's own page instead.
+    func switchToWeb() {
+        loadTask?.cancel()
+        resumeAt = position
+        wantsToPlay = true
+        triedNormalPlayer = false
+        stages = [.web]
+        nextStage()
+    }
+
+    private func tearDown() {
+        loadTask?.cancel()
+        watchdog?.cancel()
+        captionTask?.cancel()
+        noticeTask?.cancel()
+        sideTasks.forEach { $0.cancel() }
+        sideTasks = []
+        statusObserver = nil
+        resolver = nil
+        av.replaceCurrentItem(with: nil)
+        if stage == .web { web?.stop() }
+        stage = nil
+        isPlaying = false
+    }
+
+    func close() {
+        savePosition()
+        WatchTime.shared.save()
+        tearDown()
+        surface.showWeb(nil)
+        current = nil
+        queue = []
+        expanded = false
+        isLoading = false
+        wantsToPlay = false
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    // MARK: Details, SponsorBlock, captions
+
+    private func loadExtras(_ video: VideoItem) {
+        sideTasks.append(Task { [weak self] in
+            do {
+                let d = try await YouTubeService.details(video.id)
+                guard let self, !Task.isCancelled, self.current?.id == video.id else { return }
+                self.details = d
+                self.fillIn(d)
+            } catch {
+                if !Task.isCancelled { ErrorLog.shared.add("Video details \(video.id)", error) }
+            }
+        })
+        if SettingsStore.shared.value.sponsorBlock {
+            sideTasks.append(Task { [weak self] in
+                let found = (try? await SponsorBlock.segments(video.id)) ?? []
+                guard let self, !Task.isCancelled, self.current?.id == video.id else { return }
+                self.segments = found
+            })
+        }
+        sideTasks.append(Task { [weak self] in
+            do {
+                let tracks = try await YouTubeService.captionTracks(video.id)
+                guard let self, !Task.isCancelled, self.current?.id == video.id else { return }
+                self.captionTracks = tracks
+                self.reloadCaptions()
+            } catch {
+                if !Task.isCancelled { ErrorLog.shared.add("Captions \(video.id)", error) }
+            }
+        })
+    }
+
+    /// Videos opened from a link only have an id until now.
+    private func fillIn(_ d: VideoDetails) {
+        guard var v = current else { return }
+        if v.title.isEmpty, let title = d.title { v.title = title }
+        if let c = d.channel {
+            if v.channelName.isEmpty { v.channelName = c.name }
+            v.channelId = v.channelId ?? c.id
+            v.channelAvatar = v.channelAvatar ?? c.avatar
+        }
+        current = v
+        savePosition()
+        updateNowPlaying()
+    }
+
+    func setCaptions(first: String, second: String) {
+        SettingsStore.shared.value.subtitle1 = first
+        SettingsStore.shared.value.subtitle2 = second
+        reloadCaptions()
+    }
+
+    private func reloadCaptions() {
+        captionTask?.cancel()
+        captionError = nil
+        let s = SettingsStore.shared.value
+        let first = Captions.track(s.subtitle1, in: captionTracks)
+        let second = Captions.track(s.subtitle2, in: captionTracks)
+        if first == nil { lines1 = [] }
+        if second == nil { lines2 = [] }
+        let id = current?.id
+        captionTask = Task { [weak self] in
+            do {
+                if let first {
+                    let lines = try await Captions.load(first)
+                    guard let self, !Task.isCancelled, self.current?.id == id else { return }
+                    self.lines1 = lines
+                }
+                if let second {
+                    let lines = try await Captions.load(second)
+                    guard let self, !Task.isCancelled, self.current?.id == id else { return }
+                    self.lines2 = lines
+                }
+            } catch {
+                guard let self, !Task.isCancelled, self.current?.id == id else { return }
+                self.captionError = error.localizedDescription
+            }
+        }
+    }
+
+    /// All lines for "Search in this video": what's on screen, or the best track there is.
+    func transcript() async throws -> [CaptionLine] {
+        if !lines1.isEmpty { return lines1 }
+        let preferred = I18n.shared.thai ? "th" : "en"
+        guard let track = captionTracks.first(where: { !$0.translated && !$0.automatic })
+            ?? captionTracks.first(where: { !$0.translated })
+            ?? Captions.track(preferred, in: captionTracks) else { return [] }
+        return try await Captions.load(track)
+    }
+
+    // MARK: Controls
+
+    func toggle() { isPlaying ? pause() : resume() }
+
+    func resume() {
+        guard current != nil else { return }
+        wantsToPlay = true
+        activateAudio()
+        if finishedCurrent {
+            finishedCurrent = false
+            seek(to: 0)
+        }
+        if isWeb { web?.play() } else { av.playImmediately(atRate: Float(speed)) }
+    }
+
+    func pause() {
+        wantsToPlay = false
+        if isWeb { web?.pause() } else { av.pause() }
+        savePosition()
+    }
+
+    func seek(to seconds: Double) {
+        let target = max(0, duration > 0 ? min(seconds, duration) : seconds)
+        position = target
+        finishedCurrent = false
+        if isWeb {
+            web?.seek(target)
+        } else if av.currentItem?.status == .readyToPlay {
+            let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
+            av.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance)
+        } else {
+            resumeAt = target
+        }
+        updateNowPlaying()
+    }
+
+    func skip(by seconds: Double) { seek(to: position + seconds) }
+
+    func setSpeed(_ value: Double) {
+        speed = value
+        if isWeb { web?.speed(value) } else if isPlaying { av.rate = Float(value) }
+        updateNowPlaying()
+    }
+
+    func setLoop(_ on: Bool) {
+        loop = on
+        if isWeb { web?.loop(on) }
+    }
+
+    func setQuality(_ height: Int) {
+        SettingsStore.shared.value.quality = height
+        applySettings()
+        // HLS adapts by itself; separate streams have to be opened again.
+        guard stage == .streams else { return }
+        loadTask?.cancel()
+        resumeAt = position
+        stages = [.streams, .web]
+        nextStage()
+    }
+
+    func next() {
+        guard let video = upNext.first(where: { v in !played.suffix(50).contains { $0.id == v.id } }) ?? upNext.first else { return }
+        play(video, expand: false)
+    }
+
+    func previous() {
+        if position > 5 || played.isEmpty {
+            seek(to: 0)
+            return
+        }
+        savePosition()
+        start(played.removeLast())
+    }
+
+    func enqueue(_ video: VideoItem, first: Bool) {
+        queue.removeAll { $0.id == video.id }
+        if first { queue.insert(video, at: 0) } else { queue.append(video) }
+        show(tr("Added to queue"))
+    }
+
+    func removeFromQueue(_ id: String) { queue.removeAll { $0.id == id } }
+
+    var canPictureInPicture: Bool { !isWeb && pip != nil }
+
+    func togglePictureInPicture() {
+        guard let pip else { return }
+        if pip.isPictureInPictureActive { pip.stopPictureInPicture() } else { pip.startPictureInPicture() }
+    }
+
+    func show(_ message: String) {
+        toast = message
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            if self?.toast == message { self?.toast = nil }
+        }
+    }
+
+    // MARK: Time passing
+
+    private func syncNativeState() {
+        guard let stage, stage != .web, av.currentItem != nil else { return }
+        isPlaying = av.timeControlStatus == .playing
+        isLoading = av.timeControlStatus == .waitingToPlayAtSpecifiedRate || av.currentItem?.status == .unknown
+        updateNowPlaying()
+    }
+
+    private func nativeTick(_ seconds: Double) {
+        guard !isWeb, seconds.isFinite, av.currentItem?.status == .readyToPlay else { return }
+        if let d = av.currentItem?.duration, d.isNumeric { duration = d.seconds }
+        tick(seconds)
+    }
+
+    private func webPlayer() -> WebPlayer {
+        if let web { return web }
+        let w = WebPlayer()
+        w.onState = { [weak self] in self?.webTick($0) }
+        w.onFailure = { [weak self] e in
+            guard let self, self.isWeb else { return }
+            ErrorLog.shared.add("Web player", e)
+            self.nextStage()
+        }
+        w.onTitle = { [weak self] title in
+            guard let self, self.isWeb, self.current?.title.isEmpty == true else { return }
+            self.current?.title = title
+        }
+        web = w
+        return w
+    }
+
+    private func webTick(_ s: WebPlayer.State) {
+        guard isWeb, let id = current?.id else { return }
+        // The page moved on to another video by itself: that means this one ended.
+        if let other = s.videoId, other != id {
+            if position > 5 { finished() }
+            return
+        }
+        guard s.videoId == id else { return }
+        isPlaying = !s.paused && !s.ad
+        isLoading = s.buffering || s.ad
+        guard !s.ad else { return }
+        if s.duration > 0 { duration = s.duration }
+        if !s.buffering, s.position > 0 { watchdog?.cancel() }
+        if speed != 1, position == 0 { web?.speed(speed) }
+        if s.ended {
+            finished()
+            return
+        }
+        // Remember it only when the normal player really failed for this video.
+        if s.position > resumeAt + 10, triedNormalPlayer, !Library.shared.needsWebPlayer(id) { Library.shared.rememberWebPlayer(id) }
+        tick(s.position)
+    }
+
+    private func tick(_ seconds: Double) {
+        position = seconds
+        let now = Date()
+        let elapsed = now.timeIntervalSince(lastTick)
+        lastTick = now
+        if isPlaying, elapsed > 0, elapsed < 3 {
+            watched += elapsed
+            if watched >= 1 {
+                let whole = Int(watched)
+                watched -= Double(whole)
+                if let message = WatchTime.shared.add(seconds: whole, channel: current?.channelName ?? "") { show(message) }
+            }
+        }
+        checkSegments()
+        if isPlaying, now.timeIntervalSince(lastSaved) > 10 { savePosition() }
+    }
+
+    private func savePosition() {
+        guard var video = current else { return }
+        lastSaved = Date()
+        if duration > 0 { video.durationSeconds = Int(duration) }
+        if video.isLive { video.durationSeconds = 0 }
+        // Before anything has played, keep the place it's about to resume from.
+        let place = position > 0 ? position : resumeAt
+        Library.shared.record(video, position: finishedCurrent ? duration : place)
+    }
+
+    private func finished() {
+        guard !finishedCurrent else { return }
+        if loop {
+            seek(to: 0)
+            resume()
+            return
+        }
+        finishedCurrent = true
+        isPlaying = false
+        savePosition()
+        if SettingsStore.shared.value.autoplay, upNext.first != nil { next() } else { wantsToPlay = false }
+    }
+
+    // MARK: SponsorBlock
+
+    private func checkSegments() {
+        let s = SettingsStore.shared.value
+        guard s.sponsorBlock, !segments.isEmpty else {
+            if offeredSegment != nil { offeredSegment = nil }
+            return
+        }
+        let inside = segments.first { position >= $0.start && position < $0.end - 0.3 }
+        if let inside, isPlaying, s.sponsorSkip.contains(inside.category), !skipped.contains(inside.id) {
+            skipped.insert(inside.id)
+            seek(to: inside.end)
+            offeredSegment = nil
+            skipNotice = inside
+            noticeTask?.cancel()
+            noticeTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                if !Task.isCancelled { self?.skipNotice = nil }
+            }
+            return
+        }
+        if offeredSegment != inside { offeredSegment = inside }
+    }
+
+    func skipOffered() {
+        guard let s = offeredSegment else { return }
+        skipped.insert(s.id)
+        offeredSegment = nil
+        seek(to: s.end)
+    }
+
+    /// Back to where the skipped part starts; it isn't skipped again.
+    func undoSkip() {
+        guard let s = skipNotice else { return }
+        noticeTask?.cancel()
+        skipNotice = nil
+        seek(to: s.start)
+    }
+
+    // MARK: System
+
+    private func activateAudio() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .moviePlayback)
+            try session.setActive(true)
+        } catch {
+            ErrorLog.shared.add("Audio session", error)
+        }
+    }
+
+    private func observeSystem() {
+        let center = NotificationCenter.default
+        func on(_ name: Notification.Name, _ action: @escaping @MainActor (Notification) -> Void) {
+            tokens.append(center.addObserver(forName: name, object: nil, queue: .main) { note in
+                MainActor.assumeIsolated { action(note) }
+            })
+        }
+        on(.AVPlayerItemDidPlayToEndTime) { [weak self] note in
+            guard let self, (note.object as? AVPlayerItem) === self.av.currentItem else { return }
+            self.finished()
+        }
+        on(.AVPlayerItemFailedToPlayToEndTime) { [weak self] note in
+            guard let self, (note.object as? AVPlayerItem) === self.av.currentItem else { return }
+            self.recover()
+        }
+        on(AVAudioSession.interruptionNotification) { [weak self] note in
+            guard let self, let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
+            if AVAudioSession.InterruptionType(rawValue: raw) == .began {
+                self.resumeAfterInterruption = self.wantsToPlay
+            } else {
+                let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+                if options.contains(.shouldResume), self.resumeAfterInterruption { self.resume() }
+            }
+        }
+        on(UIApplication.didEnterBackgroundNotification) { [weak self] _ in
+            guard let self else { return }
+            self.savePosition()
+            WatchTime.shared.save()
+            guard self.isWeb, self.wantsToPlay else { return }
+            if SettingsStore.shared.value.backgroundPlay {
+                self.web?.hold(8000)
+                self.web?.play()
+            } else {
+                self.web?.pause()
+            }
+        }
+    }
+
+    private func setUpRemoteCommands() {
+        let c = MPRemoteCommandCenter.shared()
+        func on(_ command: MPRemoteCommand, _ action: @escaping @MainActor (MPRemoteCommandEvent) -> Void) {
+            command.addTarget { event in
+                MainActor.assumeIsolated { action(event) }
+                return .success
+            }
+        }
+        on(c.playCommand) { [weak self] _ in self?.resume() }
+        on(c.pauseCommand) { [weak self] _ in self?.pause() }
+        on(c.togglePlayPauseCommand) { [weak self] _ in self?.toggle() }
+        on(c.nextTrackCommand) { [weak self] _ in self?.next() }
+        on(c.previousTrackCommand) { [weak self] _ in self?.previous() }
+        on(c.changePlaybackPositionCommand) { [weak self] event in
+            if let e = event as? MPChangePlaybackPositionCommandEvent { self?.seek(to: e.positionTime) }
+        }
+    }
+
+    private func updateNowPlaying(artwork: Bool = false) {
+        guard let video = current else { return }
+        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        if artwork { info[MPMediaItemPropertyArtwork] = nil }
+        info[MPMediaItemPropertyTitle] = video.title
+        info[MPMediaItemPropertyArtist] = video.channelName
+        info[MPMediaItemPropertyPlaybackDuration] = duration
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
+        info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? speed : 0
+        info[MPNowPlayingInfoPropertyIsLiveStream] = video.isLive
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        guard artwork, let url = video.thumbnail else { return }
+        sideTasks.append(Task { [weak self] in
+            guard let (data, _) = try? await URLSession.shared.data(from: url), let image = UIImage(data: data),
+                  let self, self.current?.id == video.id else { return }
+            let art = Self.artwork(image)
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] = art
+        })
+    }
+
+    /// Outside the main actor: the system asks for the picture on its own queue.
+    nonisolated private static func artwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    }
+}

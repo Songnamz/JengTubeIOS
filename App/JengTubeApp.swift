@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UserNotifications
 
 @main
 struct JengTubeApp: App {
@@ -31,9 +32,24 @@ private struct Root: View {
     }
 }
 
-final class AppDelegate: NSObject, UIApplicationDelegate {
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     /// Which way up the app may be; the fullscreen button narrows it.
     static var orientations: UIInterfaceOrientationMask = .allButUpsideDown
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        Uploads.register()
+        return true
+    }
+
+    /// A notification about a new video was tapped.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard let id = response.notification.request.content.userInfo["videoId"] as? String else { return }
+        await MainActor.run {
+            let known = Uploads.shared.entries.first { $0.id == id }?.video
+            PlayerController.shared.play(known ?? VideoItem(id: id, title: ""))
+        }
+    }
 
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         Self.orientations

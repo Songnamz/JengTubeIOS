@@ -43,30 +43,14 @@ struct CaptionTrack: Hashable, Identifiable {
     var id: String { "\(language)|\(translated)|\(automatic)" }
 }
 
-struct ChannelPage {
-    var ref: ChannelRef
-    var banner: String?
-    var subscribers: String?
-    var videos: [VideoItem]
-    fileprivate var response: ChannelInfosResponse
-    var hasMore: Bool
-}
+/// YouTube's small pictures of a video, for dragging the seek bar.
+struct Storyboard {
+    fileprivate let board: YTStoryboard
 
-struct SearchPage {
-    var videos: [VideoItem]
-    var channels: [ChannelRef]
-    fileprivate var token: String?
-    fileprivate var visitorData: String?
-    var hasMore: Bool { token != nil }
-
-    /// This page with the next one's results after it. nil (it failed): no more.
-    func adding(_ next: SearchPage?) -> SearchPage {
-        var all = self
-        all.videos = YouTubeService.unique(videos + (next?.videos ?? []))
-        let known = Set(channels.map(\.id))
-        all.channels += (next?.channels ?? []).filter { !known.contains($0.id) }
-        all.token = next?.token
-        return all
+    /// The sheet that holds the picture at `time`, and where in it.
+    func frame(at time: Double, duration: Double) -> (sheet: URL, area: CGRect)? {
+        guard let t = board.tile(at: time, duration: duration, maximumWidth: 320, maximumHeight: 180) else { return nil }
+        return (sheet: t.url, area: CGRect(x: t.column * t.level.width, y: t.row * t.level.height, width: t.level.width, height: t.level.height))
     }
 }
 
@@ -78,25 +62,6 @@ enum YouTubeService {
         let region = Locale.current.region?.identifier ?? "US"
         m.selectedLocale = (I18n.shared.thai ? "th" : "en") + "-" + region
         return m
-    }
-
-    static func search(_ query: String) async throws -> SearchPage {
-        let r = try await SearchResponse.sendThrowingRequest(youtubeModel: model(), data: [.query: query])
-        return page(r.results, token: r.continuationToken, visitor: r.visitorData)
-    }
-
-    static func more(_ previous: SearchPage) async throws -> SearchPage {
-        guard let token = previous.token else { return SearchPage(videos: [], channels: []) }
-        var data: YouTubeResponse.RequestData = [.continuation: token]
-        if let visitor = previous.visitorData, !visitor.isEmpty { data[.visitorData] = visitor }
-        let r = try await SearchResponse.Continuation.sendThrowingRequest(youtubeModel: model(), data: data)
-        return page(r.results, token: r.continuationToken, visitor: previous.visitorData)
-    }
-
-    private static func page(_ results: [any YTSearchResult], token: String?, visitor: String?) -> SearchPage {
-        let channels = results.compactMap { $0 as? YTChannel }
-            .map { ChannelRef(id: $0.channelId, name: $0.name ?? "", avatar: best($0.thumbnails, 240)) }
-        return SearchPage(videos: videos(results), channels: channels, token: token, visitorData: visitor)
     }
 
     static func suggestions(_ query: String) async -> [String] {
@@ -138,32 +103,12 @@ enum YouTubeService {
         return (items, r.continuationToken)
     }
 
-    static func channel(_ id: String) async throws -> ChannelPage {
-        let m = model()
-        let info = try await ChannelInfosResponse.sendThrowingRequest(youtubeModel: m, data: [.browseId: id])
-        let ref = ChannelRef(id: id, name: info.name ?? "", avatar: best(info.avatarThumbnails, 240))
-        // Some channels have no Videos tab.
-        let tab = info.requestParams[.videos] == nil ? info : try await info.getChannelContentThrowing(forType: .videos, youtubeModel: m)
-        let items = (tab.channelContentStore[.videos] as? ChannelInfosResponse.Videos)?.items ?? []
-        let token = tab.channelContentContinuationStore[.videos] ?? nil
-        return ChannelPage(ref: ref, banner: best(info.bannerThumbnails, 720), subscribers: info.subscriberCount,
-                           videos: own(videos(items), ref), response: tab, hasMore: token != nil)
-    }
-
-    static func more(_ page: ChannelPage) async throws -> ChannelPage {
-        var page = page
-        let r = try await page.response.getChannelContentContinuationThrowing(ChannelInfosResponse.Videos.self, youtubeModel: model())
-        page.videos = unique(page.videos + own(videos(r.contents?.items ?? []), page.ref))
-        page.response.channelContentContinuationStore[.videos] = .some(r.newContinuationToken)
-        page.hasMore = r.newContinuationToken != nil
-        return page
-    }
-
-    static func captionTracks(_ id: String) async throws -> [CaptionTrack] {
+    static func playerExtras(_ id: String) async throws -> (captions: [CaptionTrack], storyboard: Storyboard?) {
         let r = try await VideoInfosResponse.sendThrowingRequest(youtubeModel: model(), data: [.query: id])
-        return r.captions.map {
+        let tracks = r.captions.map {
             CaptionTrack(language: $0.languageCode, name: $0.languageName, url: $0.url, translated: $0.isTranslated, automatic: $0.isAutoGenerated)
         }
+        return (captions: tracks, storyboard: r.storyboard.map { Storyboard(board: $0) })
     }
 
     // MARK: Mapping
@@ -187,16 +132,6 @@ enum YouTubeService {
                          channelAvatar: best(v.channel?.thumbnails ?? [], 240),
                          viewsText: v.viewCount, durationSeconds: seconds, uploadedText: v.timePosted,
                          isLive: seconds == 0 && length.lowercased() == "live")
-    }
-
-    private static func own(_ list: [VideoItem], _ ref: ChannelRef) -> [VideoItem] {
-        list.map { v in
-            var v = v
-            v.channelId = ref.id
-            if !ref.name.isEmpty { v.channelName = ref.name }
-            v.channelAvatar = ref.avatar ?? v.channelAvatar
-            return v
-        }
     }
 
     /// The largest picture not taller than `height`, else whatever exists.

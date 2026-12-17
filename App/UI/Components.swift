@@ -150,8 +150,26 @@ struct VideoMenu: View {
 
     var body: some View {
         Menu {
+            VideoMenuItems(video: video)
+        } label: {
+            Image(systemName: "ellipsis").rotationEffect(.degrees(90)).frame(width: 32, height: 32).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tr("More"))
+    }
+}
+
+/// What's in a video's menu, also for pictures you press and hold.
+struct VideoMenuItems: View {
+    let video: VideoItem
+
+    var body: some View {
+        Group {
             Button(tr("Play next"), systemImage: "text.insert") { PlayerController.shared.enqueue(video, first: true) }
             Button(tr("Add to queue"), systemImage: "text.append") { PlayerController.shared.enqueue(video, first: false) }
+            if !video.isLive {
+                Button(tr("Start mix"), systemImage: "dot.radiowaves.left.and.right") { PlayerController.shared.startMix(video) }
+            }
             Menu {
                 DownloadChoices(video: video)
             } label: {
@@ -171,11 +189,7 @@ struct VideoMenu: View {
                     FeedFilter.shared.block(id: video.channelId, name: video.channelName, avatar: video.channelAvatar)
                 }
             }
-        } label: {
-            Image(systemName: "ellipsis").rotationEffect(.degrees(90)).frame(width: 32, height: 32).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(tr("More"))
     }
 }
 

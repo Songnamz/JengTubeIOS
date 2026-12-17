@@ -9,16 +9,38 @@ struct LibraryView: View {
     @State private var library = Library.shared
     @State private var downloads = Downloads.shared
     @State private var watchTime = WatchTime.shared
+    @State private var account = GoogleAccount.shared
 
     var body: some View {
         List {
+            Section { AccountRow() }
+            main
+            if account.isSignedIn { playlists }
+        }
+        .navigationTitle(tr("You"))
+        .refreshable { await account.loadPlaylists(fresh: true) }
+        .task(id: account.current?.id) { await account.loadPlaylists() }
+    }
+
+    private var playlists: some View {
+        Section(tr("Playlists")) {
+            NavigationLink(value: Route.playlist(PlaylistRef(id: DataAPI.liked, title: tr("Liked videos"), mine: true))) {
+                row("hand.thumbsup", tr("Liked videos"), "")
+            }
+            ForEach(account.playlists ?? []) { p in
+                NavigationLink(value: Route.playlist(p)) { row("list.triangle", p.title, p.countText ?? "") }
+            }
+        }
+    }
+
+    private var main: some View {
+        Section {
             NavigationLink(value: Route.history) { row("clock.arrow.circlepath", tr("History"), "\(library.history.count)") }
             NavigationLink(value: Route.downloads) { row("arrow.down.circle", tr("Downloads"), "\(downloads.items.count)") }
             NavigationLink(value: Route.watchTime) { row("hourglass", tr("Watch time"), Format.watchTime(watchTime.today)) }
             NavigationLink(value: Route.hidden) { row("eye.slash", tr("Blocked and hidden"), "") }
             NavigationLink(value: Route.settings) { row("gearshape", tr("Settings"), "") }
         }
-        .navigationTitle(tr("You"))
     }
 
     private func row(_ icon: String, _ title: String, _ value: String) -> some View {
@@ -257,6 +279,7 @@ struct SettingsView: View {
                     Text("ไทย").tag("th")
                 }
             }
+            Section(tr("Account")) { AccountRow() }
             Section {
                 Picker(tr("Default quality"), selection: $settings.value.quality) {
                     ForEach(AppSettings.qualities, id: \.self) { Text("\($0)p").tag($0) }

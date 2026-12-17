@@ -14,6 +14,7 @@ The iPhone version of [JengTube](https://github.com/Songnamz/JengTube): a person
 - **Pictures while dragging** the seek bar
 - **Two subtitle languages at once**, and **search inside a video**
 - **Swipe for brightness and volume** in fullscreen; double tap a side to jump 10 seconds
+- **Google sign-in** (optional, several accounts): your subscriptions, playlists and liked videos; like, subscribe, save to a playlist
 - **Follow channels and group them** without a Google account; import your YouTube subscriptions from Google Takeout
 - **Hidden words, blocked channels**, "not interested"
 - **Downloads** (video or audio only), kept in the Files app under On My iPhone > JengTube
@@ -23,7 +24,6 @@ The iPhone version of [JengTube](https://github.com/Songnamz/JengTube): a person
 
 ### Not here yet, compared with Android
 
-- Google sign-in (your playlists, likes, your subscriptions)
 - Automatic error reports (Settings > Error log keeps them on the phone)
 
 ### Limits set by iOS
@@ -57,6 +57,14 @@ History, resume positions, hidden words, blocked channels, groups and watch time
 
 To bring your YouTube subscriptions: export them at [takeout.google.com](https://takeout.google.com) (YouTube > subscriptions only), then tap the import button in the Subscriptions tab and pick `subscriptions.csv`.
 
+## Google sign-in
+
+Tap **Sign in with Google** on the You tab. Google's own page opens, so the app never sees your password. It asks for one permission: to manage your YouTube account. The sign-in is kept only in the iPhone's Keychain, not in backups.
+
+The client ID is in `App/Account/SignIn.swift`. To use your own Google Cloud project, turn on **YouTube Data API v3** there and create an OAuth client of type **iOS**. It has no secret. Publish the app on the consent screen, or Google signs you out every week.
+
+Signing out only forgets the account on this iPhone. To end the access everywhere, including the Android app, remove JengTube at [myaccount.google.com/connections](https://myaccount.google.com/connections).
+
 ## Open links from Safari
 
 In the Shortcuts app, make a shortcut that shows in the share sheet and accepts URLs:
@@ -64,7 +72,7 @@ In the Shortcuts app, make a shortcut that shows in the share sheet and accepts 
 1. **URL Encode** the Shortcut Input.
 2. **Open URL** `jengtube://open?url=` followed by the encoded text.
 
-You can also paste a link into the app's search box.
+You can also paste a link into the app's search box (the magnifying glass on Home).
 
 ## When something stops working
 
@@ -82,6 +90,7 @@ Push to `main` and GitHub builds, tests and releases a new version.
 ```
 project.yml            the Xcode project, made by XcodeGen (no .xcodeproj in git)
 App/Core/              settings, history, filters, groups, watch time, backup, translations
+App/Account/           Google sign-in and the YouTube Data API
 App/YouTube/           search, channels, comments, captions, streams, SponsorBlock, Home
 App/Player/            the player, web player, downloads
 App/UI/                screens

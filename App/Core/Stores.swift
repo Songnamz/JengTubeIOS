@@ -157,25 +157,49 @@ final class Library {
 
 // MARK: - Channels
 
-/// Channels you follow and your own channel groups. Kept on the phone; no Google account needed.
+/// Channels you follow on this phone, your own channel groups, and the signed-in account's subscriptions.
 @MainActor @Observable
 final class Channels {
     static let shared = Channels()
     private(set) var followed: [ChannelRef]
     private(set) var groups: [ChannelGroup]
+    /// A copy of what YouTube has; `GoogleAccount` keeps it up to date.
+    private(set) var subscriptions: [Subscription]
 
     private init() {
+        subscriptions = Storage.load([Subscription].self, "subscriptions") ?? []
         followed = Storage.load([ChannelRef].self, "followed") ?? []
         groups = Storage.load([ChannelGroup].self, "groups") ?? []
     }
 
-    /// Every channel followed or in a group, once.
-    var all: [ChannelRef] {
+    /// Subscribed to or followed, once.
+    var following: [ChannelRef] { Self.once(subscriptions.map(\.channel) + followed) }
+
+    /// Those and every channel in a group, once.
+    var all: [ChannelRef] { Self.once(following + groups.flatMap(\.channels)) }
+
+    private static func once(_ channels: [ChannelRef]) -> [ChannelRef] {
         var seen = Set<String>()
-        return (followed + groups.flatMap(\.channels)).filter { seen.insert($0.id).inserted }
+        return channels.filter { seen.insert($0.id).inserted }
     }
 
-    func isFollowed(_ id: String) -> Bool { followed.contains { $0.id == id } }
+    func isFollowed(_ id: String) -> Bool { subscription(id) != nil || followed.contains { $0.id == id } }
+
+    func subscription(_ channelId: String) -> Subscription? { subscriptions.first { $0.channel.id == channelId } }
+
+    func setSubscriptions(_ list: [Subscription]) {
+        guard list != subscriptions else { return }
+        subscriptions = list
+        Storage.save(subscriptions, "subscriptions")
+    }
+
+    func addSubscription(_ new: Subscription) {
+        setSubscriptions([new] + subscriptions.filter { $0.channel.id != new.channel.id })
+    }
+
+    func removeSubscription(_ channelId: String) {
+        setSubscriptions(subscriptions.filter { $0.channel.id != channelId })
+    }
 
     func setFollowed(_ channel: ChannelRef, _ on: Bool) {
         followed.removeAll { $0.id == channel.id }

@@ -2,14 +2,14 @@ import Observation
 import SwiftUI
 
 enum AppTab: Hashable, CaseIterable {
-    case home, subscriptions, search, notifications, library
+    case home, subscriptions, notifications, library
 }
 
 enum Route: Hashable {
     case channel(ChannelRef)
     case playlist(PlaylistRef)
     case group(String)
-    case history, downloads, watchTime, settings, hidden, errorLog
+    case search, history, downloads, watchTime, settings, hidden, errorLog
 }
 
 @MainActor @Observable
@@ -19,6 +19,8 @@ final class Router {
     var paths: [AppTab: [Route]] = [:]
     /// A channel waiting for "Add to group".
     var grouping: ChannelRef?
+    /// A video waiting for "Save to playlist".
+    var saving: VideoItem?
 
     func open(_ route: Route) {
         PlayerController.shared.expanded = false
@@ -52,6 +54,7 @@ struct RootView: View {
     @State private var player = PlayerController.shared
     @State private var uploads = Uploads.shared
     @State private var updater = Updater.shared
+    @State private var account = GoogleAccount.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -59,7 +62,6 @@ struct RootView: View {
             TabView(selection: $router.tab) {
                 page(.home, "Home", "house.fill") { HomeView() }
                 page(.subscriptions, "Subscriptions", "play.square.stack.fill") { SubscriptionsView() }
-                page(.search, "Search", "magnifyingglass") { SearchView() }
                 page(.notifications, "Notifications", "bell.fill", badge: uploads.unread) { NotificationsView() }
                 page(.library, "You", "person.crop.circle.fill") { LibraryView() }
             }
@@ -87,6 +89,15 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.25), value: player.expanded)
         .animation(.easeInOut(duration: 0.2), value: player.toast)
         .sheet(item: $router.grouping) { GroupPicker(channel: $0) }
+        .sheet(item: $router.saving) { SaveToPlaylistSheet(video: $0) }
+        .background(
+            // Its own view: two alerts on one view can get in each other's way.
+            Color.clear.alert("Google", isPresented: Binding(get: { account.problem != nil }, set: { if !$0 { account.problem = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(account.problem ?? "")
+            }
+        )
         .alert(tr("Update available"), isPresented: Binding(get: { updater.offered != nil }, set: { if !$0 { updater.offered = nil } }), presenting: updater.offered) { release in
             Button(tr("Update")) { updater.install(release) }
             Button(tr("Later"), role: .cancel) { updater.later() }
@@ -99,6 +110,7 @@ struct RootView: View {
         .task(id: phase) {
             if phase == .active {
                 await updater.checkIfDue()
+                await account.sync()
                 await uploads.checkIfDue()
             }
             if phase == .background { uploads.schedule() }
@@ -129,6 +141,7 @@ struct RouteView: View {
         case .channel(let ref): ChannelView(ref: ref)
         case .playlist(let ref): PlaylistView(ref: ref)
         case .group(let id): GroupView(groupId: id)
+        case .search: SearchView()
         case .history: HistoryView()
         case .downloads: DownloadsView()
         case .watchTime: WatchTimeView()

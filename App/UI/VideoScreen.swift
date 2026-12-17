@@ -362,7 +362,7 @@ struct SeekPicture: View {
 struct VideoDetailsView: View {
     @Binding var sheet: VideoScreen.Sheet?
     @State private var player = PlayerController.shared
-    @State private var channels = Channels.shared
+    @State private var account = GoogleAccount.shared
     @State private var downloads = Downloads.shared
     @State private var showDescription = false
 
@@ -391,8 +391,7 @@ struct VideoDetailsView: View {
                         }
                         .buttonStyle(.plain)
                         Spacer()
-                        let followed = channels.isFollowed(channel.id)
-                        Chip(label: followed ? tr("Following") : tr("Follow"), selected: !followed) { channels.setFollowed(channel, !followed) }
+                        FollowChip(channel: channel)
                     }
                     .padding(.horizontal, 12)
                 }
@@ -435,6 +434,10 @@ struct VideoDetailsView: View {
     private func actions(_ video: VideoItem) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                RatingButtons(videoId: video.id)
+                if account.isSignedIn {
+                    Button { Router.shared.saving = video } label: { pill("text.badge.plus", tr("Save")) }
+                }
                 if let url = URL(string: video.url) { ShareLink(item: url) { pill("square.and.arrow.up", tr("Share")) } }
                 if downloads.file(for: video.id) != nil {
                     pill("checkmark.circle.fill", tr("Downloaded"))

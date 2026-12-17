@@ -178,6 +178,9 @@ struct VideoMenuItems: View {
             if let url = URL(string: video.url) {
                 ShareLink(item: url) { Label(tr("Share"), systemImage: "square.and.arrow.up") }
             }
+            if GoogleAccount.shared.isSignedIn {
+                Button(tr("Save to playlist"), systemImage: "text.badge.plus") { Router.shared.saving = video }
+            }
             if let channel = video.channel {
                 Button(tr("Add to group"), systemImage: "folder.badge.plus") { Router.shared.grouping = channel }
             }

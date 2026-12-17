@@ -67,8 +67,7 @@ struct ChannelView: View {
                     .onTapGesture { showSummary.toggle() }
             }
             HStack(spacing: 8) {
-                let followed = channels.isFollowed(ref.id)
-                Chip(label: followed ? tr("Following") : tr("Follow"), selected: !followed) { channels.setFollowed(channel, !followed) }
+                FollowChip(channel: channel)
                 Chip(label: tr("Add to group"), selected: false) { Router.shared.grouping = channel }
                 let blocked = filter.hidden.isBlocked(ref.id, channel.name)
                 Chip(label: blocked ? tr("Unblock") : tr("Block"), selected: false) {
@@ -137,7 +136,7 @@ struct ChannelView: View {
             selected = found.tabs.first
             error = nil
             // Imported channels come without a picture.
-            if channels.isFollowed(ref.id), ref.avatar == nil, channel.avatar != nil { channels.setFollowed(channel, true) }
+            if channels.followed.contains(where: { $0.id == ref.id }), ref.avatar == nil, channel.avatar != nil { channels.setFollowed(channel, true) }
         } catch {
             guard !Task.isCancelled else { return }
             ErrorLog.shared.add("Channel \(ref.id)", error)

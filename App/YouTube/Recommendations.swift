@@ -26,7 +26,7 @@ enum Recommendations {
             return try await YouTubeService.search(I18n.shared.thai ? category.queryTH : category.queryEN, parameter: parameter).videos
         }
         let (seeds, watched, channels) = await MainActor.run {
-            (Array(Library.shared.history.prefix(5).map(\.id)), Set(Library.shared.history.prefix(200).map(\.id)), Array(Channels.shared.all.prefix(40)))
+            (Array(Library.shared.history.prefix(5).map(\.id)), Set(Library.shared.history.prefix(200).map(\.id)), Array(Channels.shared.all.shuffled().prefix(40)))
         }
         var lists: [[VideoItem]] = []
         var lastError: Error?

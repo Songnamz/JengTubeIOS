@@ -41,6 +41,15 @@ final class Uploads {
         save()
     }
 
+    /// After changing accounts: drops videos of channels you no longer follow.
+    func forgetOthers() {
+        let mine = Set(Channels.shared.following.map(\.id))
+        let kept = saved.entries.filter { mine.contains($0.video.channelId ?? "") }
+        guard kept.count != saved.entries.count else { return }
+        saved.entries = kept
+        save()
+    }
+
     /// Returns false when notifications aren't allowed in iOS Settings.
     func setNotify(_ on: Bool) async -> Bool {
         var allowed = true
@@ -60,7 +69,7 @@ final class Uploads {
     /// Returns the new ones.
     @discardableResult
     func check() async throws -> [Entry] {
-        let channels = Channels.shared.followed
+        let channels = Channels.shared.following
         guard !checking, !channels.isEmpty else { return [] }
         checking = true
         defer { checking = false }

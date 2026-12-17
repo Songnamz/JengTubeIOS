@@ -26,6 +26,12 @@ struct HomeView: View {
         .background(Color.base)
         .navigationTitle("JengTube")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { Router.shared.open(.search) } label: { Image(systemName: "magnifyingglass") }
+                    .accessibilityLabel(tr("Search"))
+            }
+        }
         .refreshable { await load() }
         .task(id: category.id) {
             // Coming back to the tab keeps what's there.
@@ -99,7 +105,7 @@ struct SubscriptionsView: View {
     @State private var importing = false
 
     var body: some View {
-        FeedList(channels: channels.all, empty: tr("Follow channels to see their new videos here. Open a channel and tap Follow, or import your YouTube subscriptions.")) {
+        FeedList(channels: channels.all, empty: tr("Follow channels to see their new videos here. Open a channel and tap Follow, import your YouTube subscriptions, or sign in with Google on the You tab.")) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(channels.groups) { group in
@@ -109,9 +115,10 @@ struct SubscriptionsView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, channels.groups.isEmpty ? 0 : 12)
             }
-            if !channels.followed.isEmpty { avatars }
+            if !channels.following.isEmpty { avatars }
         }
         .navigationTitle(tr("Subscriptions"))
+        .task { await GoogleAccount.shared.sync(olderThan: 10 * 60) }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button(tr("Import subscriptions"), systemImage: "square.and.arrow.down") { importing = true }
@@ -131,7 +138,7 @@ struct SubscriptionsView: View {
     private var avatars: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 14) {
-                ForEach(channels.followed) { c in
+                ForEach(channels.following) { c in
                     Button { Router.shared.open(.channel(c)) } label: {
                         VStack(spacing: 4) {
                             Avatar(url: c.avatar, name: c.name, size: 54)
@@ -253,6 +260,9 @@ struct SearchView: View {
     @State private var loadingMore = false
     @State private var filters = SearchFilters()
     @State private var choosingFilters = false
+    /// Typing can start right away, but not again when coming back from a channel.
+    @State private var searching = false
+    @State private var opened = false
     @State private var suggestions: [String] = []
     @State private var library = Library.shared
     @State private var filter = FeedFilter.shared
@@ -264,9 +274,14 @@ struct SearchView: View {
         .background(Color.base)
         .navigationTitle(tr("Search"))
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: tr("Search YouTube or paste a link"))
+        .searchable(text: $text, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: tr("Search YouTube or paste a link"))
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
+        .onAppear {
+            guard !opened else { return }
+            opened = true
+            searching = true
+        }
         .onSubmit(of: .search) { search(text) }
         .onChange(of: text) { _, new in
             if new != submitted { submitted = nil }

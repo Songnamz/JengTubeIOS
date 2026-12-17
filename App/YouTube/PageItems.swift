@@ -10,6 +10,8 @@ struct PlaylistRef: Codable, Hashable, Identifiable {
     var countText: String?
     /// The video a mix starts with.
     var seedId: String?
+    /// Yours, and perhaps private: read with your account.
+    var mine = false
 
     /// YouTube's endless automatic playlists. They have no page of their own: they just play.
     var isMix: Bool { Self.isMix(id) }

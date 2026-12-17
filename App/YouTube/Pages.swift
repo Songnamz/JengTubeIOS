@@ -76,6 +76,8 @@ struct PlaylistPage {
         case token(String)
         /// A mix continues from its last video.
         case mix(id: String, after: String, index: Int)
+        /// One of your own playlists.
+        case mine(id: String, page: String)
     }
 
     var id: String
@@ -251,6 +253,8 @@ extension YouTubeService {
         case .mix(let id, let after, let index):
             let page = try await mix(id, video: after, index: index)
             return (videos: page.videos, more: page.more)
+        case .mine(let id, let page):
+            return try await DataAPI.videos(in: id, page: page)
         }
     }
 

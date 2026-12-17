@@ -85,7 +85,8 @@ struct PlaylistView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let url = URL(string: "https://www.youtube.com/playlist?list=\(ref.id)") { ShareLink(item: url) }
+            // Nobody else can open your liked videos.
+            if ref.id != DataAPI.liked, let url = URL(string: "https://www.youtube.com/playlist?list=\(ref.id)") { ShareLink(item: url) }
         }
         .task { if page == nil { await load() } }
     }
@@ -122,7 +123,12 @@ struct PlaylistView: View {
 
     private func load() async {
         do {
-            page = try await YouTubeService.playlist(ref.id, seed: ref.seedId)
+            if ref.mine {
+                let part = try await DataAPI.videos(in: ref.id)
+                page = PlaylistPage(id: ref.id, title: ref.title, facts: ref.countText ?? "", videos: part.videos, more: part.more)
+            } else {
+                page = try await YouTubeService.playlist(ref.id, seed: ref.seedId)
+            }
             error = nil
         } catch {
             guard !Task.isCancelled else { return }

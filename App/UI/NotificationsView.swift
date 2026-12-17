@@ -19,7 +19,7 @@ struct NotificationsView: View {
             .tint(.jengRed)
             if shown.isEmpty {
                 EmptyNote(text: uploads.checking ? tr("Checking your channels…")
-                    : channels.followed.isEmpty ? tr("Follow channels to see their new videos here.")
+                    : channels.following.isEmpty ? tr("Follow channels to see their new videos here.")
                     : tr("No new videos. Pull down to check now."))
                     .listRowSeparator(.hidden)
             }

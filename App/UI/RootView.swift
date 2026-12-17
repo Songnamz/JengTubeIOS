@@ -2,11 +2,12 @@ import Observation
 import SwiftUI
 
 enum AppTab: Hashable, CaseIterable {
-    case home, subscriptions, search, library
+    case home, subscriptions, search, notifications, library
 }
 
 enum Route: Hashable {
     case channel(ChannelRef)
+    case playlist(PlaylistRef)
     case group(String)
     case history, downloads, watchTime, settings, hidden, errorLog
 }
@@ -23,11 +24,35 @@ final class Router {
         PlayerController.shared.expanded = false
         paths[tab, default: []].append(route)
     }
+
+    /// A YouTube link, from outside or inside the app.
+    func open(_ link: YouTubeLink.Target) {
+        let player = PlayerController.shared
+        switch link {
+        case .video(let id, let playlist):
+            let video = VideoItem(id: id, title: "")
+            if let playlist { player.play(video, in: PlaylistRef(id: playlist, title: "", seedId: id)) } else { player.play(video) }
+        case .playlist(let id):
+            PlaylistRef(id: id, title: "").open()
+        case .channel(let address):
+            Task {
+                do {
+                    guard let channel = try await YouTubeService.resolveChannel(address) else { throw URLError(.badURL) }
+                    open(.channel(channel))
+                } catch {
+                    player.show(tr("Couldn't find this channel"))
+                }
+            }
+        }
+    }
 }
 
 struct RootView: View {
     @State private var router = Router.shared
     @State private var player = PlayerController.shared
+    @State private var uploads = Uploads.shared
+    @State private var updater = Updater.shared
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         ZStack {
@@ -35,6 +60,7 @@ struct RootView: View {
                 page(.home, "Home", "house.fill") { HomeView() }
                 page(.subscriptions, "Subscriptions", "play.square.stack.fill") { SubscriptionsView() }
                 page(.search, "Search", "magnifyingglass") { SearchView() }
+                page(.notifications, "Notifications", "bell.fill", badge: uploads.unread) { NotificationsView() }
                 page(.library, "You", "person.crop.circle.fill") { LibraryView() }
             }
             .accessibilityHidden(player.expanded)
@@ -61,12 +87,25 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.25), value: player.expanded)
         .animation(.easeInOut(duration: 0.2), value: player.toast)
         .sheet(item: $router.grouping) { GroupPicker(channel: $0) }
+        .alert(tr("Update available"), isPresented: Binding(get: { updater.offered != nil }, set: { if !$0 { updater.offered = nil } }), presenting: updater.offered) { release in
+            Button(tr("Update")) { updater.install(release) }
+            Button(tr("Later"), role: .cancel) { updater.later() }
+        } message: { release in
+            Text(tr("JengTube %@ is ready.", release.version) + " " + tr("KSign opens and downloads it. Sign and install it there.") + "\n\n" + String(release.notes.prefix(600)))
+        }
         .onOpenURL { url in
-            if let id = YouTubeLink.videoId(in: url.absoluteString) { player.play(VideoItem(id: id, title: "")) }
+            if let link = YouTubeLink.of(url.absoluteString) { router.open(link) }
+        }
+        .task(id: phase) {
+            if phase == .active {
+                await updater.checkIfDue()
+                await uploads.checkIfDue()
+            }
+            if phase == .background { uploads.schedule() }
         }
     }
 
-    private func page<Content: View>(_ tab: AppTab, _ title: String, _ icon: String, @ViewBuilder content: () -> Content) -> some View {
+    private func page<Content: View>(_ tab: AppTab, _ title: String, _ icon: String, badge: Int = 0, @ViewBuilder content: () -> Content) -> some View {
         let path = Binding(get: { router.paths[tab] ?? [] }, set: { router.paths[tab] = $0 })
         return NavigationStack(path: path) {
             content()
@@ -77,6 +116,7 @@ struct RootView: View {
             if router.tab == tab, !player.expanded, player.current != nil { MiniPlayer() }
         }
         .tabItem { Label(tr(title), systemImage: icon) }
+        .badge(badge)
         .tag(tab)
     }
 }
@@ -87,6 +127,7 @@ struct RouteView: View {
     var body: some View {
         switch route {
         case .channel(let ref): ChannelView(ref: ref)
+        case .playlist(let ref): PlaylistView(ref: ref)
         case .group(let id): GroupView(groupId: id)
         case .history: HistoryView()
         case .downloads: DownloadsView()

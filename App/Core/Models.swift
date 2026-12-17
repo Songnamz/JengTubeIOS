@@ -71,6 +71,32 @@ enum YouTubeLink {
         return nil
     }
 
+    /// What a link opens.
+    enum Target: Equatable {
+        /// `playlist`: the playlist or mix the link plays the video in.
+        case video(String, playlist: String?)
+        case playlist(String)
+        /// The address of a channel's page.
+        case channel(String)
+    }
+
+    /// nil for links that are none of these (YouTube's home page, other sites).
+    static func of(_ text: String) -> Target? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let comps = URLComponents(string: trimmed) else { return nil }
+        if comps.scheme?.lowercased() == "jengtube", let inner = query(comps, "url"), !inner.lowercased().hasPrefix("jengtube") { return of(inner) }
+        let list = query(comps, "list").flatMap { $0.isEmpty ? nil : $0 }
+        if let id = videoId(in: trimmed) { return .video(id, playlist: list) }
+        guard let host = comps.host?.lowercased(), host == "youtube.com" || host.hasSuffix(".youtube.com") else { return nil }
+        // Encoded: channel names can be in Thai.
+        let path = comps.percentEncodedPath.split(separator: "/").map(String.init)
+        guard let first = path.first else { return nil }
+        if first == "playlist" || first == "watch" { return list.map { .playlist($0) } }
+        if first.hasPrefix("@"), first.count > 1 { return .channel("https://www.youtube.com/" + first) }
+        if ["channel", "c", "user"].contains(first), path.count > 1 { return .channel("https://www.youtube.com/\(first)/\(path[1])") }
+        return nil
+    }
+
     private static func query(_ comps: URLComponents, _ name: String) -> String? {
         comps.queryItems?.first { $0.name == name }?.value
     }

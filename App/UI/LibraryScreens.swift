@@ -242,6 +242,7 @@ struct BackupFile: FileDocument {
 
 struct SettingsView: View {
     @State private var settings = SettingsStore.shared
+    @State private var updater = Updater.shared
     @State private var exporting = false
     @State private var importing = false
     @State private var backup: BackupFile?
@@ -302,7 +303,16 @@ struct SettingsView: View {
             Section {
                 NavigationLink(tr("Blocked and hidden"), value: Route.hidden)
                 NavigationLink(tr("Error log"), value: Route.errorLog)
-                LabeledContent(tr("Version"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+            }
+            Section {
+                LabeledContent(tr("Version"), value: updater.current)
+                if let release = updater.available {
+                    Button(tr("Update to %@", release.version)) { updater.install(release) }
+                } else {
+                    Button(updater.checking ? tr("Checking…") : tr("Check for updates")) { Task { await updater.check() } }.disabled(updater.checking)
+                }
+            } footer: {
+                Text(tr("Updates open in KSign. Install over this app, with the same certificate and bundle ID, to keep your data."))
             }
         }
         .tint(.jengRed)

@@ -4,26 +4,32 @@ The iPhone version of [JengTube](https://github.com/Songnamz/JengTube): a person
 
 ## Features
 
-- **Playback:** no ads, no Shorts, background play, lock screen controls, picture-in-picture, speed, loop, queue, autoplay, resume where you stopped
+- **Playback:** no ads, background play, lock screen controls, picture-in-picture, speed, loop, queue, autoplay, resume where you stopped
 - **SponsorBlock** with Undo, and parts marked on the seek bar
+- **Whole channels:** Home, Videos, Shorts, Live, Releases, Podcasts, Playlists and Posts, whichever the channel has. Shorts stay out of every other list
+- **Playlists, albums and mixes** in order, shuffled or looped; Start mix on any video
+- **Live chat** under live videos
+- **Search filters:** type, length, upload date and sorting
+- **New videos** from the channels you follow, with optional notifications
+- **Pictures while dragging** the seek bar
 - **Two subtitle languages at once**, and **search inside a video**
 - **Swipe for brightness and volume** in fullscreen; double tap a side to jump 10 seconds
 - **Follow channels and group them** without a Google account; import your YouTube subscriptions from Google Takeout
 - **Hidden words, blocked channels**, "not interested"
 - **Downloads** (video or audio only), kept in the Files app under On My iPhone > JengTube
 - **Watch time** per day and channel, with an optional daily limit
+- **Updates in the app:** it tells you about a new version and hands it to KSign with one tap
 - **Backup and restore**, in the same file format as the Android app
 
 ### Not here yet, compared with Android
 
-- Google sign-in (playlists, likes, your subscriptions)
-- Live chat, and notifications for new uploads
-- Pictures while dragging the seek bar
+- Google sign-in (your playlists, likes, your subscriptions)
 - Automatic error reports (Settings > Error log keeps them on the phone)
 
 ### Limits set by iOS
 
 - Downloads run while the app is open, and only for a short time after you leave it.
+- iOS decides when the app may look for new videos in the background. They're always checked when you open the app.
 - YouTube links can't open in the app by themselves. See "Open links from Safari" below.
 - With the web player fallback, iOS may pause the video when the screen locks.
 
@@ -35,6 +41,8 @@ GitHub builds an **unsigned** IPA. SideStore or AltStore signs it with your own 
 2. In SideStore or AltStore, add this source. Updates then show up there:
    `https://github.com/Songnamz/JengTubeIOS/releases/latest/download/apps.json`
 3. Install JengTube from that source. You can also download the IPA from **Releases** and open it with SideStore or AltStore.
+
+**With KSign:** download the IPA from **Releases**, then import, sign and install it. Later versions are offered in the app (also in Settings > Check for updates). Keep the same certificate and bundle ID, so the update replaces the app and keeps its data.
 
 With a free Apple ID, the app has to be refreshed every 7 days and you can have 3 sideloaded apps at a time. With a paid Apple Developer account it lasts a year.
 
@@ -63,7 +71,8 @@ You can also paste a link into the app's search box.
 YouTube changes often. Check Settings > Error log first.
 
 - **Videos don't play:** raise `YouTubeKit` in `project.yml` to the [latest version](https://github.com/alexeichhorn/YouTubeKit/releases). The app tries HLS, then separate streams, then YouTube's own page (the web player), so one broken way often isn't noticed.
-- **Search, channels, comments or captions are empty:** replace `Packages/YouTubeBrowse/Sources/YouTubeBrowse` with `Sources/YouTubeKit` from [b5i/YouTubeKit](https://github.com/b5i/YouTubeKit), then change the few `YouTubeKit.` prefixes in `VideoInfosWithDownloadFormatsResponse.swift` to `YouTubeBrowse.`. It's copied in because both libraries have the same module name.
+- **Video details, comments or captions are empty:** replace `Packages/YouTubeBrowse/Sources/YouTubeBrowse` with `Sources/YouTubeKit` from [b5i/YouTubeKit](https://github.com/b5i/YouTubeKit), then change the few `YouTubeKit.` prefixes in `VideoInfosWithDownloadFormatsResponse.swift` to `YouTubeBrowse.`. It's copied in because both libraries have the same module name.
+- **Search, channels, playlists or live chat are empty:** YouTube changed its answers. They're read in `App/YouTube/Pages.swift` and `PageItems.swift`; the version sent with each request is in `InnerTube.swift`.
 - **Subscriptions are empty:** they come from YouTube's public RSS feeds (`App/YouTube/ChannelFeed.swift`).
 
 Push to `main` and GitHub builds, tests and releases a new version.

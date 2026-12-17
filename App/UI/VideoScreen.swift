@@ -6,7 +6,7 @@ struct VideoScreen: View {
     @State private var sheet: Sheet?
 
     enum Sheet: String, Identifiable {
-        case settings, find, comments
+        case settings, find, comments, playlist
         var id: String { rawValue }
     }
 
@@ -20,6 +20,7 @@ struct VideoScreen: View {
                     ScrollView { VideoDetailsView(sheet: $sheet) }
                         // A new video starts at the top again.
                         .id(player.current?.id)
+                    PlaylistBar { sheet = .playlist }
                 }
             }
             .statusBarHidden(fullscreen)
@@ -30,6 +31,7 @@ struct VideoScreen: View {
             switch which {
             case .settings: PlayerSettingsSheet()
             case .find: FindInVideoSheet()
+            case .playlist: PlayingPlaylistSheet()
             case .comments: CommentsSheet(token: player.details?.commentsToken)
             }
         }
@@ -290,10 +292,14 @@ struct SeekBar: View {
                 }
                 Circle().fill(Color.jengRed).frame(width: 14, height: 14).offset(x: width * fraction - 7)
                 if let dragging {
-                    Text(preview(dragging)).font(.caption.monospacedDigit()).lineLimit(1).fixedSize()
-                        .padding(6)
-                        .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 6))
-                        .position(x: min(width - 50, max(50, width * fraction)), y: -18)
+                    VStack(spacing: 4) {
+                        if let board = player.storyboard { SeekPicture(board: board, time: dragging, duration: length) }
+                        Text(preview(dragging)).font(.caption.monospacedDigit()).lineLimit(1).fixedSize()
+                            .padding(6)
+                            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .frame(height: 130, alignment: .bottom)
+                    .position(x: min(width - 70, max(70, width * fraction)), y: -62)
                 }
             }
             .frame(maxHeight: .infinity)
@@ -318,6 +324,36 @@ struct SeekBar: View {
     private func preview(_ time: Double) -> String {
         let chapter = player.details?.chapters.last { $0.start <= time }
         return Format.clock(time) + (chapter.map { " · " + String($0.title.prefix(30)) } ?? "")
+    }
+}
+
+/// The frame you're dragging to, cut out of a sheet of many.
+struct SeekPicture: View {
+    let board: Storyboard
+    let time: Double
+    let duration: Double
+    /// The sheet last shown, and its address. One holds many frames, so few are loaded per drag.
+    @State private var sheet: CGImage?
+    @State private var loaded: URL?
+
+    var body: some View {
+        let frame = board.frame(at: time, duration: duration)
+        ZStack {
+            Color.black
+            if let frame, loaded == frame.sheet, let picture = sheet?.cropping(to: frame.area) {
+                Image(decorative: picture, scale: 1).resizable().scaledToFit()
+            }
+        }
+        .frame(width: 140, height: 79)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white, lineWidth: 1))
+        .accessibilityHidden(true)
+        .task(id: frame?.sheet) {
+            guard let url = frame?.sheet, url != loaded, let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = UIImage(data: data)?.cgImage, !Task.isCancelled else { return }
+            sheet = image
+            loaded = url
+        }
     }
 }
 
@@ -381,6 +417,7 @@ struct VideoDetailsView: View {
                         .padding(.horizontal, 12)
                     }
                 }
+                if video.isLive { LiveChatPanel(videoId: video.id).id(video.id) }
                 upNext
             }
             .padding(.vertical, 12)
@@ -405,6 +442,9 @@ struct VideoDetailsView: View {
                     pill("arrow.down.circle", "\(Int(p.fraction * 100))%")
                 } else {
                     Menu { DownloadChoices(video: video) } label: { pill("arrow.down.circle", tr("Download")) }
+                }
+                if !video.isLive {
+                    Button { player.startMix(video) } label: { pill("dot.radiowaves.left.and.right", tr("Start mix")) }
                 }
                 Button { sheet = .find } label: { pill("text.magnifyingglass", tr("Search in video")) }
                 if let channel = video.channel {
@@ -434,8 +474,8 @@ struct VideoDetailsView: View {
             .tint(.blue)
             .environment(\.openURL, OpenURLAction { url in
                 // YouTube links open here, everything else in Safari.
-                guard let id = YouTubeLink.videoId(in: url.absoluteString) else { return .systemAction }
-                player.play(VideoItem(id: id, title: ""))
+                guard let link = YouTubeLink.of(url.absoluteString) else { return .systemAction }
+                Router.shared.open(link)
                 return .handled
             })
     }

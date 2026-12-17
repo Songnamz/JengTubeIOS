@@ -25,6 +25,8 @@ final class PlayerController {
     private(set) var duration = 0.0
     private(set) var error: String?
     private(set) var queue: [VideoItem] = []
+    private(set) var playlist: PlayingPlaylist?
+    private(set) var storyboard: Storyboard?
     private(set) var segments: [SkipSegment] = []
     /// A part that was just skipped ("Undo").
     private(set) var skipNotice: SkipSegment?
@@ -49,6 +51,14 @@ final class PlayerController {
         return YouTubeService.unique(queue + (details?.related ?? []).filter { hidden.allows($0) })
     }
 
+    /// Your queue, then the playlist, then YouTube's suggestions (not the ones just played).
+    private var nextVideo: VideoItem? {
+        if let queued = queue.first { return queued }
+        if let listed = playlist?.next { return listed }
+        let recent = Set(played.suffix(50).map(\.id))
+        return upNext.first { !recent.contains($0.id) } ?? upNext.first
+    }
+
     // MARK: Internals
 
     @ObservationIgnored let surface = PlayerSurfaceView()
@@ -61,6 +71,7 @@ final class PlayerController {
     @ObservationIgnored private var sideTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var captionTask: Task<Void, Never>?
+    @ObservationIgnored private var playlistTask: Task<Void, Never>?
     @ObservationIgnored private var statusObserver: NSKeyValueObservation?
     @ObservationIgnored private var playObserver: NSKeyValueObservation?
     @ObservationIgnored private var tokens: [NSObjectProtocol] = []
@@ -76,6 +87,7 @@ final class PlayerController {
     @ObservationIgnored private var finishedCurrent = false
     @ObservationIgnored private var triedNormalPlayer = false
     @ObservationIgnored private var resumeAfterInterruption = false
+    @ObservationIgnored private var extending = false
 
     private init() {
         surface.playerLayer.player = av
@@ -107,8 +119,10 @@ final class PlayerController {
 
     // MARK: Opening videos
 
-    func play(_ video: VideoItem, queue newQueue: [VideoItem]? = nil, expand: Bool = true) {
+    /// `keepPlaylist`: stay in the playlist being played. Otherwise this video leaves it.
+    func play(_ video: VideoItem, expand: Bool = true, keepPlaylist: Bool = false) {
         if expand { expanded = true }
+        if !keepPlaylist { leavePlaylist() }
         if current?.id == video.id, stage != nil, error == nil {
             resume()
             return
@@ -117,15 +131,94 @@ final class PlayerController {
             savePosition()
             played.append(current)
         }
-        if let newQueue { queue = newQueue.filter { $0.id != video.id } }
         start(video)
+    }
+
+    // MARK: Playlists and mixes
+
+    /// Plays a list that's already loaded, from `start` (else its first video, or any when shuffled).
+    func playPlaylist(_ page: PlaylistPage, videos: [VideoItem], start: VideoItem? = nil, shuffle: Bool = false) {
+        guard let list = PlayingPlaylist(id: page.id, title: page.title, videos: videos, start: start?.id, shuffle: shuffle, more: page.more) else { return }
+        enter(list)
+    }
+
+    /// Plays `first` at once and fetches the list it's in.
+    func play(_ first: VideoItem, in list: PlaylistRef) {
+        guard let waiting = PlayingPlaylist(id: list.id, title: list.title, videos: [first], loading: true) else { return }
+        enter(waiting)
+        playlistTask = Task { [weak self] in
+            do {
+                var page = try await YouTubeService.playlist(list.id, seed: first.id)
+                // The video can be further down a long playlist.
+                while !page.videos.contains(where: { $0.id == first.id }), case .token = page.more, let next = page.more, page.videos.count < 500 {
+                    let part = try await YouTubeService.more(next)
+                    page.videos = YouTubeService.unique(page.videos + part.videos)
+                    page.more = part.more
+                }
+                guard let self, !Task.isCancelled, self.playlist?.id == list.id else { return }
+                // A mix holds only what you'd want to see; a playlist is shown as it is.
+                if PlaylistRef.isMix(list.id) { page.videos = page.videos.filter { FeedFilter.shared.hidden.allows($0) } }
+                if page.videos.isEmpty { self.playlist?.fail() } else { self.playlist?.load(page) }
+            } catch {
+                guard let self, !Task.isCancelled, self.playlist?.id == list.id else { return }
+                // Not every video has a mix, and a linked playlist can be private: the video plays on.
+                self.playlist?.fail()
+            }
+        }
+    }
+
+    func startMix(_ video: VideoItem) { play(video, in: .mix(of: video)) }
+
+    /// A mix from a list: it has no page, it just plays.
+    func openMix(_ mix: PlaylistRef) {
+        guard let seed = mix.seedId ?? PlaylistRef.seed(mix.id) else {
+            show(tr("YouTube has no mix for this video"))
+            return
+        }
+        play(VideoItem(id: seed, title: ""), in: mix)
+    }
+
+    private func enter(_ list: PlayingPlaylist) {
+        guard let first = list.current else { return }
+        playlistTask?.cancel()
+        playlistTask = nil
+        queue = []
+        playlist = list
+        play(first, keepPlaylist: true)
+    }
+
+    /// Fetches the next part of the playlist. A mix always has one.
+    func extendPlaylist() {
+        guard !extending, let list = playlist, let more = list.more else { return }
+        extending = true
+        playlistTask = Task { [weak self] in
+            let part = try? await YouTubeService.more(more)
+            guard let self else { return }
+            self.extending = false
+            guard let part, !Task.isCancelled, self.playlist?.id == list.id, self.playlist?.more == more else { return }
+            let hidden = FeedFilter.shared.hidden
+            self.playlist?.extend(list.isMix ? part.videos.filter { hidden.allows($0) } : part.videos, more: part.more)
+        }
+    }
+
+    func setPlaylistLoop(_ on: Bool) { playlist?.loop = on }
+    func setPlaylistShuffle(_ on: Bool) { playlist?.setShuffle(on) }
+
+    /// Keeps the video playing, without the rest of its playlist.
+    func leavePlaylist() {
+        playlistTask?.cancel()
+        playlistTask = nil
+        playlist = nil
     }
 
     private func start(_ video: VideoItem) {
         tearDown()
         current = video
         queue.removeAll { $0.id == video.id }
+        playlist?.move(to: video.id)
+        if playlist?.runningOut == true { extendPlaylist() }
         details = nil
+        storyboard = nil
         segments = []
         skipped = []
         skipNotice = nil
@@ -239,6 +332,8 @@ final class PlayerController {
         case .readyToPlay:
             watchdog?.cancel()
             if item.duration.isNumeric { duration = item.duration.seconds }
+            // A video opened from a link doesn't say it's live.
+            if item.duration.isIndefinite, current?.isLive == false { current?.isLive = true }
             syncNativeState()
             updateNowPlaying()
         case .failed:
@@ -320,6 +415,7 @@ final class PlayerController {
         surface.showWeb(nil)
         current = nil
         queue = []
+        leavePlaylist()
         expanded = false
         isLoading = false
         wantsToPlay = false
@@ -349,9 +445,10 @@ final class PlayerController {
         }
         sideTasks.append(Task { [weak self] in
             do {
-                let tracks = try await YouTubeService.captionTracks(video.id)
+                let extras = try await YouTubeService.playerExtras(video.id)
                 guard let self, !Task.isCancelled, self.current?.id == video.id else { return }
-                self.captionTracks = tracks
+                self.captionTracks = extras.captions
+                self.storyboard = extras.storyboard
                 self.reloadCaptions()
             } catch {
                 if !Task.isCancelled { ErrorLog.shared.add("Captions \(video.id)", error) }
@@ -478,16 +575,24 @@ final class PlayerController {
     }
 
     func next() {
-        guard let video = upNext.first(where: { v in !played.suffix(50).contains { $0.id == v.id } }) ?? upNext.first else { return }
-        play(video, expand: false)
+        guard let video = nextVideo else { return }
+        // After the last video of a playlist come suggestions, which aren't part of it.
+        let keep = queue.first?.id == video.id || playlist?.has(video.id) == true
+        play(video, expand: false, keepPlaylist: keep)
     }
 
     func previous() {
+        if position <= 5, let listed = playlist?.previous, playlist?.current?.id == current?.id {
+            savePosition()
+            start(listed)
+            return
+        }
         if position > 5 || played.isEmpty {
             seek(to: 0)
             return
         }
         savePosition()
+        if let last = played.last, playlist?.has(last.id) == false { leavePlaylist() }
         start(played.removeLast())
     }
 
@@ -606,7 +711,9 @@ final class PlayerController {
         finishedCurrent = true
         isPlaying = false
         savePosition()
-        if SettingsStore.shared.value.autoplay, upNext.first != nil { next() } else { wantsToPlay = false }
+        // The queue and playlists play on even with autoplay off.
+        let inLine = !queue.isEmpty || playlist?.next != nil
+        if inLine || SettingsStore.shared.value.autoplay, nextVideo != nil { next() } else { wantsToPlay = false }
     }
 
     // MARK: SponsorBlock

@@ -4,6 +4,8 @@ import SwiftUI
 
 struct HomeView: View {
     @State private var category = Recommendations.categories[0]
+    /// The category whose new list has arrived.
+    @State private var loaded: String?
     @State private var videos: [VideoItem]?
     @State private var error: String?
     @State private var filter = FeedFilter.shared
@@ -27,7 +29,10 @@ struct HomeView: View {
         .refreshable { await load() }
         .task(id: category.id) {
             // Coming back to the tab keeps what's there.
-            if videos == nil { await load() }
+            guard loaded != category.id else { return }
+            // The last list shows at once, while a new one loads.
+            if videos == nil { videos = Storage.load([VideoItem].self, "home_" + category.id) }
+            await load()
         }
     }
 
@@ -77,6 +82,8 @@ struct HomeView: View {
             guard wanted == category, !Task.isCancelled else { return }
             videos = list
             error = nil
+            loaded = wanted.id
+            Storage.save(Array(list.prefix(60)), "home_" + wanted.id)
         } catch {
             guard wanted == category, !Task.isCancelled else { return }
             ErrorLog.shared.add("Home \(wanted.id)", error)
@@ -244,6 +251,8 @@ struct SearchView: View {
     @State private var page: SearchPage?
     @State private var error: String?
     @State private var loadingMore = false
+    @State private var filters = SearchFilters()
+    @State private var choosingFilters = false
     @State private var suggestions: [String] = []
     @State private var library = Library.shared
     @State private var filter = FeedFilter.shared
@@ -274,7 +283,22 @@ struct SearchView: View {
             let found = await YouTubeService.suggestions(query)
             if !Task.isCancelled { suggestions = found }
         }
-        .task(id: submitted) { await load() }
+        .task(id: Wanted(query: submitted, filters: filters)) { await load() }
+        .toolbar {
+            Button { choosingFilters = true } label: {
+                Image(systemName: filters.activeCount > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            }
+            .accessibilityLabel(tr("Filters"))
+            .accessibilityValue(String(filters.activeCount))
+        }
+        .sheet(isPresented: $choosingFilters) {
+            SearchFilterSheet(filters: filters) { new in
+                guard new != filters else { return }
+                page = nil
+                error = nil
+                filters = new
+            }
+        }
     }
 
     private var suggestionList: some View {
@@ -297,23 +321,10 @@ struct SearchView: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 LoadState(value: page, error: error, retry: { Task { await load() } }) { page in
-                    ForEach(page.channels.filter { !filter.hidden.isBlocked($0.id, $0.name) }) { c in
-                        Button { Router.shared.open(.channel(c)) } label: {
-                            HStack(spacing: 14) {
-                                Avatar(url: c.avatar, name: c.name, size: 56)
-                                Text(c.name).font(.headline)
-                                Spacer()
-                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                            }
-                            .padding(12)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    ForEach(page.videos.filter { filter.hidden.visible($0) }) { VideoCard(video: $0) }
+                    ForEach(page.results) { result($0) }
                     if page.hasMore {
                         ProgressView().padding(24).onAppear { more() }
-                    } else if page.videos.isEmpty, page.channels.isEmpty {
+                    } else if page.results.isEmpty {
                         EmptyNote(text: tr("No results"))
                     }
                 }
@@ -321,11 +332,40 @@ struct SearchView: View {
         }
     }
 
+    private struct Wanted: Equatable {
+        var query: String?
+        var filters: SearchFilters
+    }
+
+    @ViewBuilder
+    private func result(_ r: SearchResult) -> some View {
+        switch r {
+        case .video(let v):
+            if filter.hidden.visible(v) { VideoCard(video: v) }
+        case .playlist(let p):
+            PlaylistRow(playlist: p)
+        case .channel(let c):
+            if !filter.hidden.isBlocked(c.id, c.name) {
+                Button { Router.shared.open(.channel(c)) } label: {
+                    HStack(spacing: 14) {
+                        Avatar(url: c.avatar, name: c.name, size: 56)
+                        Text(c.name).font(.headline)
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    }
+                    .padding(12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
     private func search(_ query: String) {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
-        if let id = YouTubeLink.videoId(in: q) {
-            PlayerController.shared.play(VideoItem(id: id, title: ""))
+        if let link = YouTubeLink.of(q) {
+            Router.shared.open(link)
             return
         }
         library.addSearch(q)
@@ -339,7 +379,7 @@ struct SearchView: View {
     private func load() async {
         guard let query = submitted, page == nil else { return }
         do {
-            let found = try await YouTubeService.search(query)
+            let found = try await YouTubeService.search(query, filters: filters)
             if query == submitted, !Task.isCancelled { page = found }
         } catch {
             guard query == submitted, !Task.isCancelled else { return }
@@ -351,102 +391,71 @@ struct SearchView: View {
     private func more() {
         guard let current = page, current.hasMore, !loadingMore else { return }
         loadingMore = true
-        let query = submitted
+        let wanted = Wanted(query: submitted, filters: filters)
         Task {
             defer { loadingMore = false }
             let next = try? await YouTubeService.more(current)
-            guard query == submitted else { return }
+            guard wanted == Wanted(query: submitted, filters: filters) else { return }
             page = current.adding(next)
         }
     }
 }
 
-// MARK: - Channel
-
-struct ChannelView: View {
-    let ref: ChannelRef
-    @State private var page: ChannelPage?
-    @State private var error: String?
-    @State private var loadingMore = false
-    @State private var channels = Channels.shared
-    @State private var filter = FeedFilter.shared
-
-    private var channel: ChannelRef {
-        guard let found = page?.ref else { return ref }
-        return ChannelRef(id: ref.id, name: found.name.isEmpty ? ref.name : found.name, avatar: found.avatar ?? ref.avatar)
-    }
+struct SearchFilterSheet: View {
+    @State var filters: SearchFilters
+    let apply: (SearchFilters) -> Void
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                header
-                if filter.hidden.isBlocked(ref.id, channel.name) {
-                    EmptyNote(text: tr("You blocked this channel"))
-                } else {
-                    LoadState(value: page, error: error, retry: { Task { await load() } }) { page in
-                        ForEach(page.videos) { VideoCard(video: $0) }
-                        if page.hasMore {
-                            ProgressView().padding(24).onAppear { more() }
-                        } else if page.videos.isEmpty {
-                            EmptyNote(text: tr("This channel has no videos"))
-                        }
+        let videosOnly = filters.kind == .channels || filters.kind == .playlists
+        NavigationStack {
+            Form {
+                Section {
+                    Picker(tr("Type"), selection: $filters.kind) {
+                        Text(tr("Everything")).tag(SearchFilters.Kind.all)
+                        Text(tr("Videos")).tag(SearchFilters.Kind.videos)
+                        Text(tr("Channels")).tag(SearchFilters.Kind.channels)
+                        Text(tr("Playlists")).tag(SearchFilters.Kind.playlists)
+                    }
+                    Picker(tr("Sort by"), selection: $filters.sort) {
+                        Text(tr("Relevance")).tag(SearchFilters.Sort.relevance)
+                        Text(tr("Upload date")).tag(SearchFilters.Sort.date)
+                        Text(tr("View count")).tag(SearchFilters.Sort.views)
+                        Text(tr("Rating")).tag(SearchFilters.Sort.rating)
+                    }
+                }
+                Section {
+                    Picker(tr("Duration"), selection: $filters.length) {
+                        Text(tr("Any length")).tag(SearchFilters.Length.any)
+                        Text(tr("Under 4 minutes")).tag(SearchFilters.Length.under4)
+                        Text(tr("4–20 minutes")).tag(SearchFilters.Length.from4To20)
+                        Text(tr("Over 20 minutes")).tag(SearchFilters.Length.over20)
+                    }
+                    Picker(tr("Upload date"), selection: $filters.uploaded) {
+                        Text(tr("Any time")).tag(SearchFilters.Uploaded.any)
+                        Text(tr("Last hour")).tag(SearchFilters.Uploaded.hour)
+                        Text(tr("Today")).tag(SearchFilters.Uploaded.today)
+                        Text(tr("This week")).tag(SearchFilters.Uploaded.week)
+                        Text(tr("This month")).tag(SearchFilters.Uploaded.month)
+                        Text(tr("This year")).tag(SearchFilters.Uploaded.year)
+                    }
+                } footer: {
+                    Text(tr("Duration and upload date apply to videos only."))
+                }
+                .disabled(videosOnly)
+            }
+            .navigationTitle(tr("Filters"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button(tr("Reset")) { filters = SearchFilters() } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(tr("Apply")) {
+                        apply(filters)
+                        dismiss()
                     }
                 }
             }
         }
-        .background(Color.base)
-        .navigationTitle(channel.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .task { if page == nil { await load() } }
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let banner = page?.banner, let url = URL(string: banner) {
-                AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.clear.frame(height: 60) }
-            }
-            HStack(spacing: 14) {
-                Avatar(url: channel.avatar, name: channel.name, size: 64)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(channel.name).font(.title3.bold())
-                    if let subscribers = page?.subscribers { Text(subscribers).font(.caption).foregroundStyle(.secondary) }
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 12)
-            HStack(spacing: 8) {
-                let followed = channels.isFollowed(ref.id)
-                Chip(label: followed ? tr("Following") : tr("Follow"), selected: !followed) { channels.setFollowed(channel, !followed) }
-                Chip(label: tr("Add to group"), selected: false) { Router.shared.grouping = channel }
-                let blocked = filter.hidden.isBlocked(ref.id, channel.name)
-                Chip(label: blocked ? tr("Unblock") : tr("Block"), selected: false) {
-                    if blocked { filter.unblock(id: ref.id, name: channel.name) } else { filter.block(id: ref.id, name: channel.name, avatar: channel.avatar) }
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 14)
-        }
-    }
-
-    private func load() async {
-        do {
-            page = try await YouTubeService.channel(ref.id)
-            error = nil
-            // Imported channels come without a picture.
-            if channels.isFollowed(ref.id), ref.avatar == nil, channel.avatar != nil { channels.setFollowed(channel, true) }
-        } catch {
-            guard !Task.isCancelled else { return }
-            ErrorLog.shared.add("Channel \(ref.id)", error)
-            self.error = error.localizedDescription
-        }
-    }
-
-    private func more() {
-        guard let current = page, current.hasMore, !loadingMore else { return }
-        loadingMore = true
-        Task {
-            defer { loadingMore = false }
-            if let next = try? await YouTubeService.more(current) { page = next } else { page?.hasMore = false }
-        }
+        .presentationDetents([.medium, .large])
     }
 }

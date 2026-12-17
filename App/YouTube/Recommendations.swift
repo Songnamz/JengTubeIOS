@@ -16,12 +16,14 @@ enum Recommendations {
         .init(id: "gaming", label: "Gaming", queryEN: "gaming videos", queryTH: "แคสเกม"),
         .init(id: "news", label: "News", queryEN: "news today", queryTH: "ข่าววันนี้"),
         .init(id: "movies", label: "Movies", queryEN: "new movie trailers", queryTH: "ตัวอย่างหนังใหม่"),
+        .init(id: "live", label: "Live", queryEN: "live now", queryTH: "ไลฟ์สด"),
         .init(id: "podcasts", label: "Podcasts", queryEN: "podcast full episode", queryTH: "พอดแคสต์"),
     ]
 
     static func load(_ category: Category) async throws -> [VideoItem] {
         if category.id != forYou {
-            return try await YouTubeService.search(I18n.shared.thai ? category.queryTH : category.queryEN).videos
+            let parameter = category.id == "live" ? SearchFilters.liveNow : nil
+            return try await YouTubeService.search(I18n.shared.thai ? category.queryTH : category.queryEN, parameter: parameter).videos
         }
         let (seeds, watched, channels) = await MainActor.run {
             (Array(Library.shared.history.prefix(5).map(\.id)), Set(Library.shared.history.prefix(200).map(\.id)), Array(Channels.shared.all.prefix(40)))

@@ -520,7 +520,15 @@ struct VideoDetailsView: View {
             Text(tr("Queue")).font(.headline).padding(.horizontal, 12)
             ForEach(player.queue) { v in
                 VideoRow(video: v)
-                    .contextMenu { Button(tr("Remove"), role: .destructive) { player.removeFromQueue(v.id) } }
+                    .contextMenu {
+                        if v.id != player.queue.first?.id {
+                            Button { player.moveInQueue(v.id, by: -1) } label: { Label(tr("Move up"), systemImage: "arrow.up") }
+                        }
+                        if v.id != player.queue.last?.id {
+                            Button { player.moveInQueue(v.id, by: 1) } label: { Label(tr("Move down"), systemImage: "arrow.down") }
+                        }
+                        Button(tr("Remove"), role: .destructive) { player.removeFromQueue(v.id) }
+                    }
             }
         }
         let queued = Set(player.queue.map(\.id))
@@ -563,8 +571,13 @@ struct PlayerSettingsSheet: View {
                         Text(tr("This video has no subtitles"))
                     }
                 }
-                if !player.isWeb {
-                    Section {
+                Section {
+                    if player.isWeb {
+                        Button(tr("Play this video with JengTube's own player again")) {
+                            player.retry()
+                            dismiss()
+                        }
+                    } else {
                         Button(tr("Play in the web player")) {
                             player.switchToWeb()
                             dismiss()
@@ -583,7 +596,11 @@ struct PlayerSettingsSheet: View {
     private func captions(_ title: String, _ current: String, _ set: @escaping (String) -> Void) -> some View {
         // One entry per language, the video's own captions first.
         var seen = Set<String>()
-        let tracks = (player.captionTracks.filter { !$0.translated } + player.captionTracks.filter(\.translated)).filter { seen.insert($0.language).inserted }
+        let ordered = player.captionTracks.filter { !$0.translated } + player.captionTracks.filter(\.translated)
+        let unique = ordered.filter { seen.insert($0.language).inserted }
+        // Thai and English first, whatever else the video has.
+        func favourite(_ t: CaptionTrack) -> Bool { t.language == "th" || t.language == "en" || t.language.hasPrefix("en-") }
+        let tracks = unique.filter(favourite) + unique.filter { !favourite($0) }
         return Picker(title, selection: Binding(get: { current }, set: set)) {
             Text(tr("Off")).tag("")
             if !current.isEmpty, !tracks.contains(where: { $0.language == current }) { Text(current).tag(current) }

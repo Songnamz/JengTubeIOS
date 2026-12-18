@@ -24,12 +24,16 @@ struct HomeView: View {
             }
         }
         .background(Color.base)
-        .navigationTitle("JengTube")
+        .navigationTitle(tr("Home"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+            ToolbarItem(placement: .topBarLeading) { BrandTitle() }
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { Router.shared.open(.search) } label: { Image(systemName: "magnifyingglass") }
                     .accessibilityLabel(tr("Search"))
+                Button { Router.shared.open(.settings) } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel(tr("Settings"))
             }
         }
         .refreshable { await load() }
@@ -260,6 +264,7 @@ struct SearchView: View {
     @State private var loadingMore = false
     @State private var filters = SearchFilters()
     @State private var choosingFilters = false
+    @State private var listening = false
     /// Typing can start right away, but not again when coming back from a channel.
     @State private var searching = false
     @State private var opened = false
@@ -300,12 +305,18 @@ struct SearchView: View {
         }
         .task(id: Wanted(query: submitted, filters: filters)) { await load() }
         .toolbar {
+            Button {
+                PlayerController.shared.pause()
+                listening = true
+            } label: { Image(systemName: "mic") }
+            .accessibilityLabel(tr("Voice search"))
             Button { choosingFilters = true } label: {
                 Image(systemName: filters.activeCount > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
             }
             .accessibilityLabel(tr("Filters"))
             .accessibilityValue(String(filters.activeCount))
         }
+        .sheet(isPresented: $listening) { VoiceSearchSheet { search($0) } }
         .sheet(isPresented: $choosingFilters) {
             SearchFilterSheet(filters: filters) { new in
                 guard new != filters else { return }

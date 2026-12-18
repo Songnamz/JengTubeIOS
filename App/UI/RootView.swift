@@ -1,4 +1,5 @@
 import Observation
+import UIKit
 import SwiftUI
 
 enum AppTab: Hashable, CaseIterable {
@@ -9,7 +10,7 @@ enum Route: Hashable {
     case channel(ChannelRef)
     case playlist(PlaylistRef)
     case group(String)
-    case search, history, downloads, watchTime, settings, hidden, errorLog
+    case search, history, downloads, audioDownloads, playlists, watchTime, settings, hidden, errorLog
 }
 
 @MainActor @Observable
@@ -56,6 +57,8 @@ struct RootView: View {
     @State private var updater = Updater.shared
     @State private var account = GoogleAccount.shared
     @Environment(\.scenePhase) private var phase
+    /// Your Google profile picture, round, for the You tab.
+    @State private var profilePicture: UIImage?
 
     var body: some View {
         ZStack {
@@ -63,7 +66,7 @@ struct RootView: View {
                 page(.home, "Home", "house.fill") { HomeView() }
                 page(.subscriptions, "Subscriptions", "play.square.stack.fill") { SubscriptionsView() }
                 page(.notifications, "Notifications", "bell.fill", badge: uploads.unread) { NotificationsView() }
-                page(.library, "You", "person.crop.circle.fill") { LibraryView() }
+                page(.library, "You", "person.crop.circle.fill", picture: profilePicture) { LibraryView() }
             }
             .accessibilityHidden(player.expanded)
             if player.expanded, player.current != nil {
@@ -104,6 +107,7 @@ struct RootView: View {
         } message: { release in
             Text(tr("JengTube %@ is ready.", release.version) + " " + tr("KSign opens and downloads it. Sign and install it there.") + "\n\n" + String(release.notes.prefix(600)))
         }
+        .task(id: account.current?.avatar) { profilePicture = await Self.round(account.current?.avatar) }
         .onOpenURL { url in
             if let link = YouTubeLink.of(url.absoluteString) { router.open(link) }
         }
@@ -117,7 +121,23 @@ struct RootView: View {
         }
     }
 
-    private func page<Content: View>(_ tab: AppTab, _ title: String, _ icon: String, badge: Int = 0, @ViewBuilder content: () -> Content) -> some View {
+    /// Tab bar pictures must be plain images: this one is drawn round, at the size of the other icons.
+    private static func round(_ address: String?) async -> UIImage? {
+        guard let url = address.flatMap({ URL(string: $0) }),
+              let loaded = try? await URLSession.shared.data(from: url),
+              let image = UIImage(data: loaded.0) else { return nil }
+        let side: CGFloat = 26
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: side, height: side)).addClip()
+            let scale = max(side / image.size.width, side / image.size.height)
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            image.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))
+        }.withRenderingMode(.alwaysOriginal)
+    }
+
+    private func page<Content: View>(_ tab: AppTab, _ title: String, _ icon: String, badge: Int = 0, picture: UIImage? = nil, @ViewBuilder content: () -> Content) -> some View {
         let path = Binding(get: { router.paths[tab] ?? [] }, set: { router.paths[tab] = $0 })
         return NavigationStack(path: path) {
             content()
@@ -127,7 +147,13 @@ struct RootView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if router.tab == tab, !player.expanded, player.current != nil { MiniPlayer() }
         }
-        .tabItem { Label(tr(title), systemImage: icon) }
+        .tabItem {
+            if let picture {
+                Label { Text(tr(title)) } icon: { Image(uiImage: picture).renderingMode(.original) }
+            } else {
+                Label(tr(title), systemImage: icon)
+            }
+        }
         .badge(badge)
         .tag(tab)
     }
@@ -144,6 +170,8 @@ struct RouteView: View {
         case .search: SearchView()
         case .history: HistoryView()
         case .downloads: DownloadsView()
+        case .audioDownloads: DownloadsView(audio: true)
+        case .playlists: MyPlaylistsView()
         case .watchTime: WatchTimeView()
         case .settings: SettingsView()
         case .hidden: HiddenView()

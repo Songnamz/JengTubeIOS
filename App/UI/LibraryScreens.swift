@@ -12,42 +12,258 @@ struct LibraryView: View {
     @State private var account = GoogleAccount.shared
 
     var body: some View {
-        List {
-            Section { AccountRow() }
-            main
-            if account.isSignedIn { playlists }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if let current = account.current { profile(current) }
+                row("chart.bar", tr("Watch time"), tr("Today: %@", Format.watchTime(watchTime.today))) { Router.shared.open(.watchTime) }
+                history
+                if account.isSignedIn {
+                    playlists
+                } else {
+                    row("person.crop.circle.badge.plus", tr("Sign in with Google"), account.working ? tr("Signing in…") : tr("See your liked videos and playlists here")) {
+                        Task { await account.signIn() }
+                    }
+                    .disabled(account.working)
+                    .padding(.top, 8)
+                }
+                header(tr("Downloads"))
+                let videos = downloads.items.filter { !$0.audioOnly }, audio = downloads.items.filter(\.audioOnly)
+                let busy = downloads.active.count
+                row("film", tr("Videos"), summary(videos.count, busy, tr("Watch videos without internet"))) { Router.shared.open(.downloads) }
+                row("headphones", tr("Audio"), summary(audio.count, 0, tr("Saved in Files > On My iPhone > JengTube"))) { Router.shared.open(.audioDownloads) }
+                header(tr("More"))
+                row("eye.slash", tr("Blocked and hidden"), nil) { Router.shared.open(.hidden) }
+                row("gearshape", tr("Settings"), nil) { Router.shared.open(.settings) }
+            }
+            .padding(.bottom, 16)
         }
+        .background(Color.base)
         .navigationTitle(tr("You"))
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { Router.shared.open(.search) } label: { Image(systemName: "magnifyingglass") }
+                    .accessibilityLabel(tr("Search"))
+                Button { Router.shared.open(.settings) } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel(tr("Settings"))
+            }
+        }
         .refreshable { await account.loadPlaylists(fresh: true) }
         .task(id: account.current?.id) { await account.loadPlaylists() }
     }
 
+    // MARK: Profile
+
+    private func profile(_ current: GoogleAccount.Account) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 16) {
+                Avatar(url: current.avatar, name: current.name, size: 64)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(current.name).font(.title2.bold()).lineLimit(1)
+                    Text(current.handle ?? tr("Signed in with Google")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if account.working { ProgressView() }
+            }
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(account.accounts) { a in
+                        Button { account.switchTo(a.id) } label: {
+                            if a.id == current.id { Label(name(a), systemImage: "checkmark") } else { Text(name(a)) }
+                        }
+                    }
+                    Button(tr("Add account"), systemImage: "person.badge.plus") { Task { await account.signIn() } }
+                    Button(tr("Sign out of %@", current.name), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { account.signOut() }
+                } label: { chip(tr("Switch account")) }
+                if !current.id.hasPrefix("google-") {
+                    Button { Router.shared.open(.channel(ChannelRef(id: current.id, name: current.name, avatar: current.avatar))) } label: { chip(tr("View channel")) }
+                }
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func name(_ a: GoogleAccount.Account) -> String { a.name + (a.handle.map { " (\($0))" } ?? "") }
+
+    private func chip(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color.surface2, in: Capsule())
+    }
+
+    // MARK: History
+
+    private var history: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header(tr("History"), showAll: library.history.isEmpty ? nil : { Router.shared.open(.history) })
+            if library.history.isEmpty {
+                Text(tr("Videos you watch show up here, and continue where you left off."))
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(library.history.prefix(20)) { entry in
+                            Button { PlayerController.shared.play(entry.video) } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Thumbnail(video: entry.video).clipShape(RoundedRectangle(cornerRadius: 10))
+                                    Text(entry.video.title).font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
+                                    Text(entry.video.channelName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                .frame(width: 168, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button(tr("Remove from history"), role: .destructive) { library.removeHistory(entry.id) }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    // MARK: Playlists
+
     private var playlists: some View {
-        Section(tr("Playlists")) {
-            NavigationLink(value: Route.playlist(PlaylistRef(id: DataAPI.liked, title: tr("Liked videos"), mine: true))) {
-                row("hand.thumbsup", tr("Liked videos"), "")
-            }
-            ForEach(account.playlists ?? []) { p in
-                NavigationLink(value: Route.playlist(p)) { row("list.triangle", p.title, p.countText ?? "") }
+        VStack(alignment: .leading, spacing: 0) {
+            header(tr("Playlists"), showAll: { Router.shared.open(.playlists) })
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    playlistCard(PlaylistRef(id: DataAPI.liked, title: tr("Liked videos"), mine: true), subtitle: tr("Videos you liked"), liked: true)
+                    ForEach((account.playlists ?? []).prefix(20)) { p in
+                        playlistCard(p, subtitle: p.countText ?? "", liked: false)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
             }
         }
     }
 
-    private var main: some View {
-        Section {
-            NavigationLink(value: Route.history) { row("clock.arrow.circlepath", tr("History"), "\(library.history.count)") }
-            NavigationLink(value: Route.downloads) { row("arrow.down.circle", tr("Downloads"), "\(downloads.items.count)") }
-            NavigationLink(value: Route.watchTime) { row("hourglass", tr("Watch time"), Format.watchTime(watchTime.today)) }
-            NavigationLink(value: Route.hidden) { row("eye.slash", tr("Blocked and hidden"), "") }
-            NavigationLink(value: Route.settings) { row("gearshape", tr("Settings"), "") }
+    private func playlistCard(_ p: PlaylistRef, subtitle: String, liked: Bool) -> some View {
+        Button { Router.shared.open(.playlist(p)) } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                PlaylistCover(playlist: p, liked: liked).clipShape(RoundedRectangle(cornerRadius: 10))
+                Text(p.title).font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(width: 168, alignment: .leading)
         }
+        .buttonStyle(.plain)
     }
 
-    private func row(_ icon: String, _ title: String, _ value: String) -> some View {
+    // MARK: Parts
+
+    private func header(_ title: String, showAll: (() -> Void)? = nil) -> some View {
         HStack {
-            Label(title, systemImage: icon)
+            Text(title).font(.headline)
             Spacer()
-            Text(value).foregroundStyle(.secondary)
+            if let showAll { Button(tr("Show all"), action: showAll).font(.subheadline).tint(.jengRed) }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .padding(.top, 18)
+        .padding(.bottom, 6)
+    }
+
+    private func row(_ icon: String, _ title: String, _ subtitle: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 16) {
+                Image(systemName: icon).font(.title3).frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func summary(_ saved: Int, _ downloading: Int, _ empty: String) -> String {
+        switch (saved, downloading) {
+        case (0, 0): return empty
+        case (_, 0): return tr("%@ saved", String(saved))
+        case (0, _): return tr("%@ downloading", String(downloading))
+        default: return tr("%@ saved", String(saved)) + " · " + tr("%@ downloading", String(downloading))
+        }
+    }
+}
+
+/// A playlist's picture, or the red "Liked videos" one.
+struct PlaylistCover: View {
+    let playlist: PlaylistRef
+    var liked = false
+
+    var body: some View {
+        Group {
+            if liked {
+                LinearGradient(colors: [Color(hex: 0xE53935), Color(hex: 0x8E24AA)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .overlay { Image(systemName: "hand.thumbsup.fill").font(.system(size: 32)).foregroundStyle(.white) }
+            } else {
+                Color.surface2.overlay {
+                    if let url = playlist.thumbnailURL.flatMap({ URL(string: $0) }) {
+                        AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
+                    } else {
+                        Image(systemName: "list.triangle").font(.title)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if let count = playlist.countText {
+                        Label(count, systemImage: "list.triangle")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5).padding(.vertical, 2)
+                            .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 4))
+                            .padding(6)
+                    }
+                }
+            }
+        }
+        .aspectRatio(16 / 9, contentMode: .fit)
+        .clipped()
+    }
+}
+
+/// All your playlists, from "Show all".
+struct MyPlaylistsView: View {
+    @State private var account = GoogleAccount.shared
+
+    var body: some View {
+        List {
+            item(PlaylistRef(id: DataAPI.liked, title: tr("Liked videos"), mine: true), tr("Videos you liked"), liked: true)
+            if let list = account.playlists {
+                ForEach(list) { item($0, $0.countText ?? "", liked: false) }
+            } else {
+                ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden)
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle(tr("Playlists"))
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await account.loadPlaylists(fresh: true) }
+        .task { await account.loadPlaylists() }
+    }
+
+    private func item(_ p: PlaylistRef, _ subtitle: String, liked: Bool) -> some View {
+        NavigationLink(value: Route.playlist(p)) {
+            HStack(spacing: 12) {
+                PlaylistCover(playlist: p, liked: liked).frame(width: 140).clipShape(RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(p.title).lineLimit(2)
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 }
@@ -82,7 +298,10 @@ struct HistoryView: View {
 }
 
 struct DownloadsView: View {
+    /// Sound files only, or videos only.
+    var audio = false
     @State private var downloads = Downloads.shared
+    @AppStorage(Downloads.photosKey) private var toPhotos = false
 
     var body: some View {
         List {
@@ -103,7 +322,7 @@ struct DownloadsView: View {
                 }
                 .swipeActions { Button(tr("Cancel"), role: .destructive) { downloads.cancel(p.id) } }
             }
-            ForEach(downloads.items) { item in
+            ForEach(downloads.items.filter { $0.audioOnly == audio }) { item in
                 VStack(alignment: .leading, spacing: 2) {
                     VideoRow(video: item.video)
                     Text([item.audioOnly ? tr("Audio only") : nil, item.bytes.formatted(.byteCount(style: .file))].compactMap { $0 }.joined(separator: " · "))
@@ -116,16 +335,41 @@ struct DownloadsView: View {
                     Button(tr("Delete"), role: .destructive) { downloads.delete(item) }
                     ShareLink(item: downloads.url(item)) { Label(tr("Share"), systemImage: "square.and.arrow.up") }
                 }
+                .contextMenu {
+                    if !item.audioOnly {
+                        Button { Task { await downloads.saveToPhotos(item) } } label: { Label(tr("Save to Photos"), systemImage: "photo.on.rectangle") }
+                    }
+                    ShareLink(item: downloads.url(item)) { Label(tr("Share"), systemImage: "square.and.arrow.up") }
+                    Button { openFiles() } label: { Label(tr("Show in Files"), systemImage: "folder") }
+                    Button(role: .destructive) { downloads.delete(item) } label: { Label(tr("Delete"), systemImage: "trash") }
+                }
             }
-            if downloads.active.isEmpty, downloads.items.isEmpty { EmptyNote(text: tr("Nothing here yet")).listRowSeparator(.hidden) }
+            if downloads.active.isEmpty, !downloads.items.contains(where: { $0.audioOnly == audio }) { EmptyNote(text: tr("Nothing here yet")).listRowSeparator(.hidden) }
         }
         .listStyle(.plain)
-        .safeAreaInset(edge: .bottom) {
-            Text(tr("Keep JengTube open while it downloads. Saved files are in the Files app, under On My iPhone > JengTube."))
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(12)
-        }
-        .navigationTitle(tr("Downloads"))
+        .safeAreaInset(edge: .top, spacing: 0) { whereSaved }
+        .navigationTitle(audio ? tr("Audio") : tr("Videos"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button { openFiles() } label: { Image(systemName: "folder") }
+                .accessibilityLabel(tr("Show in Files"))
+        }
+    }
+
+    private var whereSaved: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(tr("Saved in Files > On My iPhone > JengTube"), systemImage: "folder.fill")
+                .font(.subheadline.weight(.medium))
+            if !audio { Toggle(tr("Also save videos to Photos"), isOn: $toPhotos).font(.subheadline).tint(.jengRed) }
+            Text(tr("Keep JengTube open while it downloads. Press and hold a download to save it to Photos or share it."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .background(Color.surface2)
+    }
+
+    private func openFiles() {
+        if let url = Downloads.filesAppURL { UIApplication.shared.open(url) }
     }
 }
 

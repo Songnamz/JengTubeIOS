@@ -372,6 +372,8 @@ final class PlayerController {
     func retry() {
         guard let video = current else { return }
         Library.shared.forgetWebPlayer(video.id)
+        // Leaving the web player: it would play on behind the normal one.
+        if stage == .web { web?.stop() }
         resumeAt = position
         error = nil
         recoveries = 0
@@ -603,6 +605,12 @@ final class PlayerController {
     }
 
     func removeFromQueue(_ id: String) { queue.removeAll { $0.id == id } }
+
+    /// One place earlier (-1) or later (+1) in your queue.
+    func moveInQueue(_ id: String, by step: Int) {
+        guard let i = queue.firstIndex(where: { $0.id == id }), queue.indices.contains(i + step) else { return }
+        queue.swapAt(i, i + step)
+    }
 
     var canPictureInPicture: Bool { !isWeb && pip != nil }
 

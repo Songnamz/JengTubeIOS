@@ -528,6 +528,9 @@ public class YouTubeModel {
                     .init(name: "gs_ri", content: "youtube"),
                     .init(name: "gs_rn", content: "64"),
                     .init(name: "ds", content: "yt"),
+                    // Without these the reply comes in a local code page (windows-874 for Thai).
+                    .init(name: "ie", content: "utf-8"),
+                    .init(name: "oe", content: "utf-8"),
                     .init(name: "q", content: "", specialContent: .query)
                 ]
             )

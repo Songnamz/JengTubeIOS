@@ -1,5 +1,6 @@
 import AVFoundation
 import Observation
+import Photos
 import UIKit
 import YouTubeKit
 
@@ -107,7 +108,36 @@ final class Downloads {
         Storage.save(items, "downloads")
         tasks[video.id] = nil
         active.removeAll { $0.id == video.id }
-        PlayerController.shared.show(tr("Download finished"))
+        if !audioOnly, UserDefaults.standard.bool(forKey: Self.photosKey), let item = items.first {
+            Task { await saveToPhotos(item) }
+        } else {
+            PlayerController.shared.show(tr("Saved in Files > On My iPhone > JengTube"))
+        }
+    }
+
+    /// The setting "Also save videos to Photos".
+    static let photosKey = "downloadsToPhotos"
+
+    /// The Files app, open at JengTube's folder.
+    static var filesAppURL: URL? { URL(string: "shareddocuments://" + folder.path) }
+
+    /// A copy in the Photos library (videos only: Photos doesn't take sound files).
+    func saveToPhotos(_ item: DownloadItem) async {
+        let file = url(item)
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            PlayerController.shared.show(tr("Allow JengTube to add to Photos in Settings"))
+            return
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                _ = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: file)
+            }
+            PlayerController.shared.show(tr("Saved to Photos"))
+        } catch {
+            ErrorLog.shared.add("Save to Photos \(item.id)", error)
+            PlayerController.shared.show(tr("Couldn't save to Photos"))
+        }
     }
 
     nonisolated static func fileName(_ video: VideoItem, _ ext: String) -> String {

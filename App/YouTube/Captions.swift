@@ -20,16 +20,38 @@ enum Captions {
         return tracks.filter { $0.language == language || $0.language.hasPrefix(language + "-") }.min { rank($0) < rank($1) }
     }
 
+    @MainActor private static var cache: [URL: [CaptionLine]] = [:]
+    /// After YouTube says "too many requests", no caption requests until then: asking again only makes it stricter.
+    @MainActor private static var coolDownUntil = Date.distantPast
+
+    @MainActor
     static func load(_ track: CaptionTrack) async throws -> [CaptionLine] {
         guard var comps = URLComponents(url: track.url, resolvingAgainstBaseURL: false) else { throw URLError(.badURL) }
         comps.queryItems = (comps.queryItems ?? []).filter { $0.name != "fmt" } + [URLQueryItem(name: "fmt", value: "json3")]
         guard let url = comps.url else { throw URLError(.badURL) }
-        let (data, response) = try await URLSession.shared.data(from: url)
-        switch (response as? HTTPURLResponse)?.statusCode {
-        case 200: return try parse(data)
-        case 429: throw RateLimited()
-        default: throw URLError(.badServerResponse)
+        if let lines = cache[url] { return lines }
+        if Date() < coolDownUntil { throw RateLimited() }
+        // One more try after a pause, then leave YouTube alone for ten minutes.
+        for attempt in 0..<2 {
+            var request = URLRequest(url: url)
+            request.setValue("com.google.ios.youtube/21.13.6 (iPhone16,2; U; CPU iOS 26_4 like Mac OS X;)", forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            switch (response as? HTTPURLResponse)?.statusCode {
+            case 200:
+                let lines = try parse(data)
+                if !lines.isEmpty {
+                    if cache.count > 8 { cache.removeAll() }
+                    cache[url] = lines
+                }
+                return lines
+            case 429:
+                if attempt == 0 { try await Task.sleep(for: .seconds(2.5)) }
+            default:
+                throw URLError(.badServerResponse)
+            }
         }
+        coolDownUntil = Date().addingTimeInterval(600)
+        throw RateLimited()
     }
 
     static func parse(_ data: Data) throws -> [CaptionLine] {

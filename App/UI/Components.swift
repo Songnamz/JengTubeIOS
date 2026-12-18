@@ -295,3 +295,20 @@ struct GroupPicker: View {
         name = ""
     }
 }
+
+/// The red play button and the name, as at the top of Home.
+struct BrandTitle: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color.jengRed)
+                .frame(width: 30, height: 21)
+                .overlay { Image(systemName: "play.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.white) }
+            Text("JengTube").font(.system(size: 20, weight: .bold)).kerning(-0.5)
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("JengTube")
+        .accessibilityAddTraits(.isHeader)
+    }
+}

@@ -1,4 +1,3 @@
-import Observation
 import UIKit
 import SwiftUI
 
@@ -13,15 +12,15 @@ enum Route: Hashable {
     case search, history, downloads, audioDownloads, playlists, watchTime, settings, hidden, errorLog
 }
 
-@MainActor @Observable
-final class Router {
+@MainActor
+final class Router: ObservableObject {
     static let shared = Router()
-    var tab = AppTab.home
-    var paths: [AppTab: [Route]] = [:]
+    @Published var tab = AppTab.home
+    @Published var paths: [AppTab: [Route]] = [:]
     /// A channel waiting for "Add to group".
-    var grouping: ChannelRef?
+    @Published var grouping: ChannelRef?
     /// A video waiting for "Save to playlist".
-    var saving: VideoItem?
+    @Published var saving: VideoItem?
 
     func open(_ route: Route) {
         PlayerController.shared.expanded = false
@@ -51,11 +50,11 @@ final class Router {
 }
 
 struct RootView: View {
-    @State private var router = Router.shared
-    @State private var player = PlayerController.shared
-    @State private var uploads = Uploads.shared
-    @State private var updater = Updater.shared
-    @State private var account = GoogleAccount.shared
+    @ObservedObject private var router = Router.shared
+    @ObservedObject private var player = PlayerController.shared
+    @ObservedObject private var uploads = Uploads.shared
+    @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var account = GoogleAccount.shared
     @Environment(\.scenePhase) private var phase
     /// Your Google profile picture, round, for the You tab.
     @State private var profilePicture: UIImage?
@@ -137,12 +136,9 @@ struct RootView: View {
         }.withRenderingMode(.alwaysOriginal)
     }
 
-    private func page<Content: View>(_ tab: AppTab, _ title: String, _ icon: String, badge: Int = 0, picture: UIImage? = nil, @ViewBuilder content: () -> Content) -> some View {
+    private func page<Content: View>(_ tab: AppTab, _ title: String, _ icon: String, badge: Int = 0, picture: UIImage? = nil, @ViewBuilder content: @escaping () -> Content) -> some View {
         let path = Binding(get: { router.paths[tab] ?? [] }, set: { router.paths[tab] = $0 })
-        return NavigationStack(path: path) {
-            content()
-                .navigationDestination(for: Route.self) { RouteView(route: $0) }
-        }
+        return RouteStack(path: path, root: content)
         // Only the tab in view holds the mini player: there is one picture to show.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if router.tab == tab, !player.expanded, player.current != nil { MiniPlayer() }
@@ -181,7 +177,7 @@ struct RouteView: View {
 }
 
 struct MiniPlayer: View {
-    @State private var player = PlayerController.shared
+    @ObservedObject private var player = PlayerController.shared
 
     var body: some View {
         if let video = player.current {
@@ -204,10 +200,7 @@ struct MiniPlayer: View {
                     }
                     .accessibilityLabel(tr("Close"))
                 }
-                ProgressView(value: player.duration > 0 ? min(1, player.position / player.duration) : 0)
-                    .progressViewStyle(.linear)
-                    .tint(.jengRed)
-                    .scaleEffect(y: 0.5)
+                MiniProgress(clock: player.clock)
             }
             .background(Color.surface2)
             .contentShape(Rectangle())
@@ -216,5 +209,16 @@ struct MiniPlayer: View {
                 if g.translation.height < -20 { player.expanded = true } else if g.translation.height > 30 { player.close() }
             })
         }
+    }
+}
+
+private struct MiniProgress: View {
+    @ObservedObject var clock: PlayerClock
+
+    var body: some View {
+        ProgressView(value: clock.duration > 0 ? min(1, clock.position / clock.duration) : 0)
+            .progressViewStyle(.linear)
+            .tint(.jengRed)
+            .scaleEffect(y: 0.5)
     }
 }

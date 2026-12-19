@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 struct VideoScreen: View {
-    @State private var player = PlayerController.shared
+    @ObservedObject private var player = PlayerController.shared
     @State private var sheet: Sheet?
 
     enum Sheet: String, Identifiable {
@@ -24,7 +24,7 @@ struct VideoScreen: View {
                 }
             }
             .statusBarHidden(fullscreen)
-            .persistentSystemOverlays(fullscreen ? .hidden : .automatic)
+            .systemOverlaysHidden(fullscreen)
         }
         .background(Color.base.ignoresSafeArea())
         .sheet(item: $sheet) { which in
@@ -44,7 +44,7 @@ struct VideoScreen: View {
 struct PlayerView: View {
     let fullscreen: Bool
     @Binding var sheet: VideoScreen.Sheet?
-    @State private var player = PlayerController.shared
+    @ObservedObject private var player = PlayerController.shared
     @State private var showControls = true
     @State private var hideTask: Task<Void, Never>?
     /// Lets taps through to YouTube's page (a consent or sign-in question, for example).
@@ -64,12 +64,14 @@ struct PlayerView: View {
             // Only here: while it's on screen, iOS doesn't show its own volume bar.
             if fullscreen { HiddenVolumeView().frame(width: 1, height: 1).allowsHitTesting(false) }
             if !touchPage || !player.isWeb {
-                Color.black.opacity(showControls ? 0.45 : 0.001)
-                    .ignoresSafeArea(edges: fullscreen ? .all : [])
-                    .contentShape(Rectangle())
-                    .gesture(taps)
-                    .simultaneousGesture(drag)
-                subtitles
+                HStack(spacing: 0) {
+                    tapZone(-10)
+                    tapZone(10)
+                }
+                .background(Color.black.opacity(showControls ? 0.45 : 0.001))
+                .ignoresSafeArea(edges: fullscreen ? .all : [])
+                .simultaneousGesture(drag)
+                Subtitles(clock: player.clock, fullscreen: fullscreen, raised: showControls)
                 if showControls { controls } else if player.isLoading { ProgressView().controlSize(.large) }
             } else {
                 Button(tr("Done")) { touchPage = false }
@@ -89,16 +91,22 @@ struct PlayerView: View {
         }
         .clipped()
         .onAppear { touched() }
-        .onChange(of: player.isPlaying) { touched() }
-        .onChange(of: player.current?.id) { touchPage = false }
+        .onChange(of: player.isPlaying) { _ in touched() }
+        .onChange(of: player.current?.id) { _ in touchPage = false }
     }
 
     // MARK: Gestures
 
     /// Double tap on a side jumps 10 seconds; one tap shows or hides the controls.
-    private var taps: some Gesture {
-        SpatialTapGesture(count: 2).onEnded { tap in
-            player.skip(by: tap.location.x < UIScreen.main.bounds.width / 2 ? -10 : 10)
+    private func tapZone(_ seconds: Double) -> some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .gesture(taps(seconds))
+    }
+
+    private func taps(_ seconds: Double) -> some Gesture {
+        TapGesture(count: 2).onEnded {
+            player.skip(by: seconds)
         }
         .exclusively(before: TapGesture().onEnded {
             if showControls {
@@ -146,7 +154,7 @@ struct PlayerView: View {
             return
         }
         hideTask = Task {
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(seconds: 3)
             if !Task.isCancelled { showControls = false }
         }
     }
@@ -184,9 +192,9 @@ struct PlayerView: View {
                     Label(tr("LIVE"), systemImage: "circle.fill").font(.caption.bold()).foregroundStyle(Color.jengRed)
                     Spacer()
                 } else {
-                    Text(Format.clock(player.position)).font(.caption.monospacedDigit())
+                    TimeLabel(clock: player.clock, total: false)
                     SeekBar(onTouch: touched)
-                    Text(Format.clock(player.duration)).font(.caption.monospacedDigit())
+                    TimeLabel(clock: player.clock, total: true)
                 }
                 icon(fullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", "Fullscreen") {
                     AppDelegate.setFullscreen(!fullscreen)
@@ -206,27 +214,6 @@ struct PlayerView: View {
             Image(systemName: name).font(.title3).frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel(tr(label))
-    }
-
-    private var subtitles: some View {
-        VStack(spacing: 2) {
-            Spacer()
-            if let line = player.caption1 { caption(line, .white) }
-            if let line = player.caption2 { caption(line, Color(hex: 0xFFE082)) }
-        }
-        .padding(.bottom, showControls ? 46 : 10)
-        .padding(.horizontal, 20)
-        .allowsHitTesting(false)
-    }
-
-    private func caption(_ text: String, _ color: Color) -> some View {
-        Text(text)
-            .font(.system(size: fullscreen ? 20 : 14, weight: .medium))
-            .foregroundStyle(color)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 4))
     }
 
     private var notices: some View {
@@ -269,16 +256,55 @@ struct PlayerView: View {
     }
 }
 
+/// The time, on its own: it changes four times a second.
+private struct TimeLabel: View {
+    @ObservedObject var clock: PlayerClock
+    let total: Bool
+
+    var body: some View {
+        Text(Format.clock(total ? clock.duration : clock.position)).font(.caption.monospacedDigit())
+    }
+}
+
+private struct Subtitles: View {
+    @ObservedObject var clock: PlayerClock
+    let fullscreen: Bool
+    let raised: Bool
+    @ObservedObject private var player = PlayerController.shared
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Spacer()
+            if let line = player.caption1 { caption(line, .white) }
+            if let line = player.caption2 { caption(line, Color(hex: 0xFFE082)) }
+        }
+        .padding(.bottom, raised ? 46 : 10)
+        .padding(.horizontal, 20)
+        .allowsHitTesting(false)
+    }
+
+    private func caption(_ text: String, _ color: Color) -> some View {
+        Text(text)
+            .font(.system(size: fullscreen ? 20 : 14, weight: .medium))
+            .foregroundStyle(color)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 4))
+    }
+}
+
 struct SeekBar: View {
     let onTouch: () -> Void
-    @State private var player = PlayerController.shared
+    @ObservedObject private var player = PlayerController.shared
+    @ObservedObject private var clock = PlayerController.shared.clock
     @State private var dragging: Double?
 
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width
-            let length = max(1, player.duration)
-            let fraction = min(1, max(0, (dragging ?? player.position) / length))
+            let length = max(1, clock.duration)
+            let fraction = min(1, max(0, (dragging ?? clock.position) / length))
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.35)).frame(height: 4)
                 ForEach(player.segments) { s in
@@ -317,7 +343,7 @@ struct SeekBar: View {
         .frame(height: 36)
         .accessibilityElement()
         .accessibilityLabel(tr("Position"))
-        .accessibilityValue(Format.clock(player.position))
+        .accessibilityValue(Format.clock(clock.position))
         .accessibilityAdjustableAction { direction in player.skip(by: direction == .increment ? 10 : -10) }
     }
 
@@ -361,9 +387,9 @@ struct SeekPicture: View {
 
 struct VideoDetailsView: View {
     @Binding var sheet: VideoScreen.Sheet?
-    @State private var player = PlayerController.shared
-    @State private var account = GoogleAccount.shared
-    @State private var downloads = Downloads.shared
+    @ObservedObject private var player = PlayerController.shared
+    @ObservedObject private var account = GoogleAccount.shared
+    @ObservedObject private var downloads = Downloads.shared
     @State private var showDescription = false
 
     var body: some View {
@@ -400,7 +426,7 @@ struct VideoDetailsView: View {
 
                 if let d {
                     if !d.description.isEmpty { description(d.description) }
-                    if !d.chapters.isEmpty { chapters(d.chapters) }
+                    if !d.chapters.isEmpty { ChapterStrip(list: d.chapters) }
                     if d.commentsToken != nil {
                         Button { sheet = .comments } label: {
                             HStack {
@@ -438,7 +464,7 @@ struct VideoDetailsView: View {
                 if account.isSignedIn {
                     Button { Router.shared.saving = video } label: { pill("text.badge.plus", tr("Save")) }
                 }
-                if let url = URL(string: video.url) { ShareLink(item: url) { pill("square.and.arrow.up", tr("Share")) } }
+                if let url = URL(string: video.url) { ShareButton(item: url) { pill("square.and.arrow.up", tr("Share")) } }
                 if downloads.file(for: video.id) != nil {
                     pill("checkmark.circle.fill", tr("Downloaded"))
                 } else if let p = downloads.active.first(where: { $0.id == video.id && $0.error == nil }) {
@@ -475,44 +501,29 @@ struct VideoDetailsView: View {
             .padding(.horizontal, 12)
             .onTapGesture { showDescription.toggle() }
             .tint(.blue)
-            .environment(\.openURL, OpenURLAction { url in
+            .openingLinks { url in
                 // YouTube links open here, everything else in Safari.
-                guard let link = YouTubeLink.of(url.absoluteString) else { return .systemAction }
+                guard let link = YouTubeLink.of(url.absoluteString) else { return false }
                 Router.shared.open(link)
-                return .handled
-            })
+                return true
+            }
     }
 
     private func linked(_ text: String) -> AttributedString {
         var out = AttributedString(text)
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return out }
         for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            if let url = match.url, let range = Range(match.range, in: text), let place = Range(range, in: out) { out[place].link = url }
-        }
-        return out
-    }
-
-    private func chapters(_ list: [Chapter]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 8) {
-                ForEach(list) { c in
-                    let next = list.first { $0.start > c.start }?.start ?? .infinity
-                    let now = player.position >= c.start && player.position < next
-                    Button { player.seek(to: c.start) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(Format.clock(c.start)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                            Text(c.title).font(.caption).lineLimit(2).multilineTextAlignment(.leading)
-                        }
-                        .frame(width: 130, height: 46, alignment: .topLeading)
-                        .padding(8)
-                        .background(now ? Color.jengRed.opacity(0.35) : Color.surface2, in: RoundedRectangle(cornerRadius: 8))
-                    }
-                    .buttonStyle(.plain)
+            guard var url = match.url, let range = Range(match.range, in: text), let place = Range(range, in: out) else { continue }
+            // iOS 15 can't catch a tapped link: YouTube ones go through the app's own address instead.
+            if #unavailable(iOS 16) {
+                if YouTubeLink.of(url.absoluteString) != nil, var comps = URLComponents(string: "jengtube://open") {
+                    comps.queryItems = [URLQueryItem(name: "url", value: url.absoluteString)]
+                    if let own = comps.url { url = own }
                 }
             }
-            .padding(.horizontal, 12)
+            out[place].link = url
         }
-        .frame(height: 64)
+        return out
     }
 
     @ViewBuilder private var upNext: some View {
@@ -540,15 +551,44 @@ struct VideoDetailsView: View {
     }
 }
 
+/// The video's chapters, the one playing marked.
+private struct ChapterStrip: View {
+    let list: [Chapter]
+    @ObservedObject private var clock = PlayerController.shared.clock
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 8) {
+                ForEach(list) { c in
+                    let next = list.first { $0.start > c.start }?.start ?? .infinity
+                    let now = clock.position >= c.start && clock.position < next
+                    Button { PlayerController.shared.seek(to: c.start) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Format.clock(c.start)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(c.title).font(.caption).lineLimit(2).multilineTextAlignment(.leading)
+                        }
+                        .frame(width: 130, height: 46, alignment: .topLeading)
+                        .padding(8)
+                        .background(now ? Color.jengRed.opacity(0.35) : Color.surface2, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+        .frame(height: 64)
+    }
+}
+
 // MARK: - Sheets
 
 struct PlayerSettingsSheet: View {
-    @State private var player = PlayerController.shared
-    @State private var settings = SettingsStore.shared
+    @ObservedObject private var player = PlayerController.shared
+    @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        NavStack {
             Form {
                 Section {
                     Picker(tr("Quality"), selection: Binding(get: { settings.value.quality }, set: { player.setQuality($0) })) {
@@ -590,7 +630,7 @@ struct PlayerSettingsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(tr("Done")) { dismiss() } }
         }
-        .presentationDetents([.medium, .large])
+        .halfSheet()
     }
 
     private func captions(_ title: String, _ current: String, _ set: @escaping (String) -> Void) -> some View {
@@ -608,20 +648,20 @@ struct PlayerSettingsSheet: View {
                 Text(t.translated ? tr("%@ (translated)", t.name) : t.name).tag(t.language)
             }
         }
-        .pickerStyle(.navigationLink)
+        .pickerOnItsOwnPage()
     }
 }
 
 /// Every moment a word is said, from the captions.
 struct FindInVideoSheet: View {
-    @State private var player = PlayerController.shared
+    @ObservedObject private var player = PlayerController.shared
     @State private var lines: [CaptionLine]?
     @State private var error: String?
     @State private var text = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        NavStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     LoadState(value: lines, error: error, retry: { Task { await load() } }) { all in
@@ -673,7 +713,7 @@ struct CommentsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        NavStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     LoadState(value: items, error: error, retry: { Task { await load(token) } }) { list in
@@ -686,7 +726,7 @@ struct CommentsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(tr("Done")) { dismiss() } }
         }
-        .presentationDetents([.medium, .large])
+        .halfSheet()
         .task { if items == nil { await load(token) } }
     }
 

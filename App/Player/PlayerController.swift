@@ -1,13 +1,12 @@
 import AVFoundation
 import AVKit
 import MediaPlayer
-import Observation
 import UIKit
 
 /// The one player for the whole app. For each video it tries, in order: the downloaded file, YouTube's
 /// HLS manifest, separate streams, and finally YouTube's own page in the web player.
-@MainActor @Observable
-final class PlayerController {
+@MainActor
+final class PlayerController: ObservableObject {
     static let shared = PlayerController()
 
     enum Stage: Equatable {
@@ -16,30 +15,38 @@ final class PlayerController {
 
     // MARK: What the screens show
 
-    private(set) var current: VideoItem?
-    private(set) var details: VideoDetails?
-    private(set) var stage: Stage?
-    private(set) var isPlaying = false
-    private(set) var isLoading = false
-    private(set) var position = 0.0
-    private(set) var duration = 0.0
-    private(set) var error: String?
-    private(set) var queue: [VideoItem] = []
-    private(set) var playlist: PlayingPlaylist?
-    private(set) var storyboard: Storyboard?
-    private(set) var segments: [SkipSegment] = []
+    @Published private(set) var current: VideoItem?
+    @Published private(set) var details: VideoDetails?
+    @Published private(set) var stage: Stage?
+    @Published private(set) var isPlaying = false
+    @Published private(set) var isLoading = false
+    /// Changes four times a second, so it has its own object: only the views showing the time redraw.
+    let clock = PlayerClock()
+    private(set) var position: Double {
+        get { clock.position }
+        set { clock.position = newValue }
+    }
+    private(set) var duration: Double {
+        get { clock.duration }
+        set { if clock.duration != newValue { clock.duration = newValue } }
+    }
+    @Published private(set) var error: String?
+    @Published private(set) var queue: [VideoItem] = []
+    @Published private(set) var playlist: PlayingPlaylist?
+    @Published private(set) var storyboard: Storyboard?
+    @Published private(set) var segments: [SkipSegment] = []
     /// A part that was just skipped ("Undo").
-    private(set) var skipNotice: SkipSegment?
+    @Published private(set) var skipNotice: SkipSegment?
     /// A part you're in that isn't skipped automatically ("Skip").
-    private(set) var offeredSegment: SkipSegment?
-    private(set) var captionTracks: [CaptionTrack] = []
-    private(set) var lines1: [CaptionLine] = []
-    private(set) var lines2: [CaptionLine] = []
-    private(set) var captionError: String?
-    private(set) var speed = 1.0
-    private(set) var loop = false
-    var expanded = false
-    var toast: String?
+    @Published private(set) var offeredSegment: SkipSegment?
+    @Published private(set) var captionTracks: [CaptionTrack] = []
+    @Published private(set) var lines1: [CaptionLine] = []
+    @Published private(set) var lines2: [CaptionLine] = []
+    @Published private(set) var captionError: String?
+    @Published private(set) var speed = 1.0
+    @Published private(set) var loop = false
+    @Published var expanded = false
+    @Published var toast: String?
 
     var isWeb: Bool { stage == .web }
     var caption1: String? { Captions.line(at: position, in: lines1)?.text }
@@ -61,33 +68,33 @@ final class PlayerController {
 
     // MARK: Internals
 
-    @ObservationIgnored let surface = PlayerSurfaceView()
-    @ObservationIgnored private let av = AVPlayer()
-    @ObservationIgnored private var web: WebPlayer?
-    @ObservationIgnored private var pip: AVPictureInPictureController?
-    @ObservationIgnored private var resolver: StreamResolver?
-    @ObservationIgnored private var stages: [Stage] = []
-    @ObservationIgnored private var loadTask: Task<Void, Never>?
-    @ObservationIgnored private var sideTasks: [Task<Void, Never>] = []
-    @ObservationIgnored private var watchdog: Task<Void, Never>?
-    @ObservationIgnored private var captionTask: Task<Void, Never>?
-    @ObservationIgnored private var playlistTask: Task<Void, Never>?
-    @ObservationIgnored private var statusObserver: NSKeyValueObservation?
-    @ObservationIgnored private var playObserver: NSKeyValueObservation?
-    @ObservationIgnored private var tokens: [NSObjectProtocol] = []
-    @ObservationIgnored private var resumeAt = 0.0
-    @ObservationIgnored private var wantsToPlay = false
-    @ObservationIgnored private var recoveries = 0
-    @ObservationIgnored private var skipped = Set<String>()
-    @ObservationIgnored private var noticeTask: Task<Void, Never>?
-    @ObservationIgnored private var played: [VideoItem] = []
-    @ObservationIgnored private var lastSaved = Date.distantPast
-    @ObservationIgnored private var lastTick = Date()
-    @ObservationIgnored private var watched = 0.0
-    @ObservationIgnored private var finishedCurrent = false
-    @ObservationIgnored private var triedNormalPlayer = false
-    @ObservationIgnored private var resumeAfterInterruption = false
-    @ObservationIgnored private var extending = false
+    let surface = PlayerSurfaceView()
+    private let av = AVPlayer()
+    private var web: WebPlayer?
+    private var pip: AVPictureInPictureController?
+    private var resolver: StreamResolver?
+    private var stages: [Stage] = []
+    private var loadTask: Task<Void, Never>?
+    private var sideTasks: [Task<Void, Never>] = []
+    private var watchdog: Task<Void, Never>?
+    private var captionTask: Task<Void, Never>?
+    private var playlistTask: Task<Void, Never>?
+    private var statusObserver: NSKeyValueObservation?
+    private var playObserver: NSKeyValueObservation?
+    private var tokens: [NSObjectProtocol] = []
+    private var resumeAt = 0.0
+    private var wantsToPlay = false
+    private var recoveries = 0
+    private var skipped = Set<String>()
+    private var noticeTask: Task<Void, Never>?
+    private var played: [VideoItem] = []
+    private var lastSaved = Date.distantPast
+    private var lastTick = Date()
+    private var watched = 0.0
+    private var finishedCurrent = false
+    private var triedNormalPlayer = false
+    private var resumeAfterInterruption = false
+    private var extending = false
 
     private init() {
         surface.playerLayer.player = av
@@ -348,7 +355,7 @@ final class PlayerController {
     private func startWatchdog(seconds: Double) {
         watchdog?.cancel()
         watchdog = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
+            try? await Task.sleep(seconds: seconds)
             guard let self, !Task.isCancelled, self.isLoading else { return }
             ErrorLog.shared.add("Playback \(self.current?.id ?? "")", detail: "Nothing played within \(Int(seconds)) s (\(String(describing: self.stage)))")
             self.nextStage()
@@ -622,7 +629,7 @@ final class PlayerController {
     func show(_ message: String) {
         toast = message
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(seconds: 3)
             if self?.toast == message { self?.toast = nil }
         }
     }
@@ -740,7 +747,7 @@ final class PlayerController {
             skipNotice = inside
             noticeTask?.cancel()
             noticeTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(seconds: 5)
                 if !Task.isCancelled { self?.skipNotice = nil }
             }
             return
@@ -855,4 +862,11 @@ final class PlayerController {
     nonisolated private static func artwork(_ image: UIImage) -> MPMediaItemArtwork {
         MPMediaItemArtwork(boundsSize: image.size) { _ in image }
     }
+}
+
+/// Where the video is. Watch it only in small views: it changes four times a second.
+@MainActor
+final class PlayerClock: ObservableObject {
+    @Published var position = 0.0
+    @Published var duration = 0.0
 }

@@ -2,9 +2,9 @@ import SwiftUI
 
 /// New videos from the channels you follow. Opening the tab marks them read.
 struct NotificationsView: View {
-    @State private var uploads = Uploads.shared
-    @State private var channels = Channels.shared
-    @State private var filter = FeedFilter.shared
+    @ObservedObject private var uploads = Uploads.shared
+    @ObservedObject private var channels = Channels.shared
+    @ObservedObject private var filter = FeedFilter.shared
     /// Unread when the tab was opened: their dots stay while you look.
     @State private var fresh: Set<String> = []
 
@@ -33,7 +33,7 @@ struct NotificationsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await check() }
         .onAppear(perform: look)
-        .onChange(of: uploads.unread) { look() }
+        .onChange(of: uploads.unread) { _ in look() }
         .task { await uploads.checkIfDue() }
     }
 

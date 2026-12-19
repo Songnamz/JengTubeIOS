@@ -2,7 +2,7 @@ name: JengTube
 options:
   bundleIdPrefix: xyz.jeng
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "15.0"
   createIntermediateGroups: true
 settings:
   base:

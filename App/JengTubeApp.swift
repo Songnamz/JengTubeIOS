@@ -22,7 +22,7 @@ struct JengTubeApp: App {
 
 /// Redraws everything when the language changes.
 private struct Root: View {
-    @State private var language = I18n.shared
+    @ObservedObject private var language = I18n.shared
 
     var body: some View {
         RootView()
@@ -58,13 +58,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     @MainActor
     static func setFullscreen(_ on: Bool) {
         orientations = on ? .landscape : .portrait
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
-        scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: on ? .landscapeRight : .portrait)) { _ in }
+        if #available(iOS 16, *) {
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+            scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: on ? .landscapeRight : .portrait)) { _ in }
+        } else {
+            // iOS 15 turns the screen when asked this way.
+            UIDevice.current.setValue((on ? UIInterfaceOrientation.landscapeRight : .portrait).rawValue, forKey: "orientation")
+            UIViewController.attemptRotationToDeviceOrientation()
+        }
         // Out of fullscreen: turning the phone works again a moment later.
         guard !on else { return }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1))
+            try? await Task.sleep(seconds: 1)
             if orientations == .portrait { orientations = .allButUpsideDown }
         }
     }

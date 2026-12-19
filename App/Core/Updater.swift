@@ -1,11 +1,10 @@
 import Foundation
-import Observation
 import UIKit
 
 /// New versions from this repo's GitHub Releases. iOS doesn't let an app install anything itself, so
 /// the update is handed to KSign, which downloads, signs and installs it over this one.
-@MainActor @Observable
-final class Updater {
+@MainActor
+final class Updater: ObservableObject {
     static let shared = Updater()
 
     struct Release: Equatable {
@@ -15,14 +14,14 @@ final class Updater {
         var bytes: Int
     }
 
-    private(set) var checking = false
+    @Published private(set) var checking = false
     /// Shown as a question until answered.
-    var offered: Release?
+    @Published var offered: Release?
     /// The newest version, when it's newer than this one. Stays after "Later", for Settings.
-    private(set) var available: Release?
-    @ObservationIgnored private var lastCheck = Date.distantPast
+    @Published private(set) var available: Release?
+    private var lastCheck = Date.distantPast
     /// "Later" was tapped for this version (until the app restarts).
-    @ObservationIgnored private var postponed: String?
+    private var postponed: String?
 
     private init() {}
 

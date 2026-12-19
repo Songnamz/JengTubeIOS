@@ -81,7 +81,7 @@ jobs:
               apps: [{
                 name: "JengTube", bundleIdentifier: "xyz.jeng.jengtube", developerName: "Jeng",
                 localizedDescription: "A personal video player.", iconURL: $icon,
-                versions: [{ version: $v, date: $date, localizedDescription: $notes, downloadURL: $url, size: $size, minOSVersion: "17.0" }]
+                versions: [{ version: $v, date: $date, localizedDescription: $notes, downloadURL: $url, size: $size, minOSVersion: "15.0" }]
               }]
             }' > dist/apps.json
           gh release create "v$VERSION" "dist/$IPA" dist/apps.json dist/icon.png --target "$GITHUB_SHA" --title "JengTube $VERSION" --notes "$NOTES"

@@ -1,5 +1,4 @@
 import Foundation
-import Observation
 
 /// What you don't want to see. "Not interested" videos and "Don't recommend" channels stay out of
 /// Home and Up next; blocked channels and hidden words disappear everywhere.
@@ -53,10 +52,10 @@ struct Hidden: Codable, Equatable {
     }
 }
 
-@MainActor @Observable
-final class FeedFilter {
+@MainActor
+final class FeedFilter: ObservableObject {
     static let shared = FeedFilter()
-    private(set) var hidden: Hidden
+    @Published private(set) var hidden: Hidden
 
     private init() { hidden = Storage.load(Hidden.self, "hidden") ?? Hidden() }
 

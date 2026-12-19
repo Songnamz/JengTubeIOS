@@ -45,7 +45,7 @@ enum Captions {
                 }
                 return lines
             case 429:
-                if attempt == 0 { try await Task.sleep(for: .seconds(2.5)) }
+                if attempt == 0 { try await Task.sleep(seconds: 2.5) }
             default:
                 throw URLError(.badServerResponse)
             }

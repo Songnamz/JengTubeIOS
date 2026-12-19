@@ -60,7 +60,7 @@ struct PlaylistView: View {
     @State private var error: String?
     @State private var loadingMore = false
     @State private var showSummary = false
-    @State private var filter = FeedFilter.shared
+    @ObservedObject private var filter = FeedFilter.shared
 
     private var title: String {
         guard let found = page?.title, !found.isEmpty else { return ref.title }
@@ -86,7 +86,7 @@ struct PlaylistView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // Nobody else can open your liked videos.
-            if ref.id != DataAPI.liked, let url = URL(string: "https://www.youtube.com/playlist?list=\(ref.id)") { ShareLink(item: url) }
+            if ref.id != DataAPI.liked, let url = URL(string: "https://www.youtube.com/playlist?list=\(ref.id)") { ShareButton(item: url) }
         }
         .task { if page == nil { await load() } }
     }
@@ -164,7 +164,7 @@ private extension PlayingPlaylist {
 /// At the bottom of the video page while a playlist or mix plays: what's next. Tap for the whole list.
 struct PlaylistBar: View {
     let open: () -> Void
-    @State private var player = PlayerController.shared
+    @ObservedObject private var player = PlayerController.shared
 
     var body: some View {
         if let list = player.playlist {
@@ -194,11 +194,11 @@ struct PlaylistBar: View {
 }
 
 struct PlayingPlaylistSheet: View {
-    @State private var player = PlayerController.shared
+    @ObservedObject private var player = PlayerController.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        NavStack {
             ScrollViewReader { scroll in
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -222,25 +222,25 @@ struct PlayingPlaylistSheet: View {
             .toolbar {
                 // A mix has no end to loop from, and is already mixed.
                 if let list = player.playlist, !list.isMix {
-                    ToolbarItem(placement: .topBarLeading) {
+                    ToolbarItem(placement: .navigationBarLeading) {
                         Button { player.setPlaylistShuffle(!list.shuffled) } label: { Image(systemName: "shuffle") }
                             .tint(list.shuffled ? Color.jengRed : Color.secondary)
                             .accessibilityLabel(tr("Shuffle"))
                     }
-                    ToolbarItem(placement: .topBarLeading) {
+                    ToolbarItem(placement: .navigationBarLeading) {
                         Button { player.setPlaylistLoop(!list.loop) } label: { Image(systemName: "repeat") }
                             .tint(list.loop ? Color.jengRed : Color.secondary)
                             .accessibilityLabel(tr("Loop playlist"))
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(tr("Leave playlist"), systemImage: "xmark") {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button(tr("Leave playlist"), icon: "xmark") {
                         player.leavePlaylist()
                         dismiss()
                     }
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .halfSheet()
     }
 }

@@ -1,10 +1,9 @@
 import Foundation
-import Observation
 import UserNotifications
 
 /// Seconds really played per day and per channel, for the last 90 days, with an optional daily limit.
-@MainActor @Observable
-final class WatchTime {
+@MainActor
+final class WatchTime: ObservableObject {
     static let shared = WatchTime()
 
     /// Same short keys as the Android app's backup.
@@ -13,11 +12,12 @@ final class WatchTime {
         var c: [String: Int] = [:]
     }
 
+    /// Not published every second: screens see it change each time it's saved (every 30 seconds).
     private(set) var days: [String: Day]
-    var limitMinutes: Int {
+    @Published var limitMinutes: Int {
         didSet { UserDefaults.standard.set(limitMinutes, forKey: "watch_limit") }
     }
-    @ObservationIgnored private var unsaved = 0
+    private var unsaved = 0
 
     private init() {
         days = Storage.load([String: Day].self, "watch_time") ?? [:]
@@ -74,6 +74,7 @@ final class WatchTime {
     }
 
     func save() {
+        objectWillChange.send()
         unsaved = 0
         if let cutoff = Calendar(identifier: .gregorian).date(byAdding: .day, value: -90, to: Date()) {
             let key = Format.dayKey(cutoff)

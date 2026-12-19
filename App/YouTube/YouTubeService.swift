@@ -59,7 +59,7 @@ struct Storyboard {
 enum YouTubeService {
     private static func model() -> YouTubeModel {
         let m = YouTubeModel()
-        let region = Locale.current.region?.identifier ?? "US"
+        let region = Locale.current.regionId ?? "US"
         m.selectedLocale = (I18n.shared.thai ? "th" : "en") + "-" + region
         return m
     }

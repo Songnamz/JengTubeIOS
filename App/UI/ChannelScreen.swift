@@ -10,8 +10,8 @@ struct ChannelView: View {
     @State private var tabErrors: [ChannelTab.Kind: String] = [:]
     @State private var loadingMore = false
     @State private var showSummary = false
-    @State private var channels = Channels.shared
-    @State private var filter = FeedFilter.shared
+    @ObservedObject private var channels = Channels.shared
+    @ObservedObject private var filter = FeedFilter.shared
 
     private var channel: ChannelRef {
         guard let found = page?.ref else { return ref }
@@ -39,7 +39,7 @@ struct ChannelView: View {
         .navigationTitle(channel.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let url = URL(string: "https://www.youtube.com/channel/\(ref.id)") { ShareLink(item: url) }
+            if let url = URL(string: "https://www.youtube.com/channel/\(ref.id)") { ShareButton(item: url) }
         }
         .task { if page == nil { await load() } }
         .task(id: selected) { if let selected, contents[selected.kind] == nil { await load(selected) } }
@@ -182,7 +182,7 @@ struct ChannelView: View {
 /// One row of a channel's Home tab, scrolling sideways.
 private struct ShelfView: View {
     let shelf: ChannelShelf
-    @State private var filter = FeedFilter.shared
+    @ObservedObject private var filter = FeedFilter.shared
 
     var body: some View {
         let videos = shelf.videos.filter { filter.hidden.visible($0) }

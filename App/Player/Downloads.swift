@@ -1,5 +1,4 @@
 import AVFoundation
-import Observation
 import Photos
 import UIKit
 import YouTubeKit
@@ -16,8 +15,8 @@ struct DownloadItem: Codable, Hashable, Identifiable {
 /// Saved videos, in the app's folder in the Files app (On My iPhone > JengTube), so they can be
 /// copied or opened in other apps. iOS only lets a download run while the app is open, plus a short
 /// time after leaving it.
-@MainActor @Observable
-final class Downloads {
+@MainActor
+final class Downloads: ObservableObject {
     static let shared = Downloads()
 
     struct Progress: Identifiable {
@@ -27,9 +26,9 @@ final class Downloads {
         var id: String { video.id }
     }
 
-    private(set) var items: [DownloadItem]
-    private(set) var active: [Progress] = []
-    @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
+    @Published private(set) var items: [DownloadItem]
+    @Published private(set) var active: [Progress] = []
+    private var tasks: [String: Task<Void, Never>] = [:]
 
     private static var folder: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 

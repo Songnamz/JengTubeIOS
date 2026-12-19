@@ -6,10 +6,10 @@ import UserNotifications
 // MARK: - You
 
 struct LibraryView: View {
-    @State private var library = Library.shared
-    @State private var downloads = Downloads.shared
-    @State private var watchTime = WatchTime.shared
-    @State private var account = GoogleAccount.shared
+    @ObservedObject private var library = Library.shared
+    @ObservedObject private var downloads = Downloads.shared
+    @ObservedObject private var watchTime = WatchTime.shared
+    @ObservedObject private var account = GoogleAccount.shared
 
     var body: some View {
         ScrollView {
@@ -40,7 +40,7 @@ struct LibraryView: View {
         .background(Color.base)
         .navigationTitle(tr("You"))
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
                 Button { Router.shared.open(.search) } label: { Image(systemName: "magnifyingglass") }
                     .accessibilityLabel(tr("Search"))
                 Button { Router.shared.open(.settings) } label: { Image(systemName: "gearshape") }
@@ -71,8 +71,8 @@ struct LibraryView: View {
                             if a.id == current.id { Label(name(a), systemImage: "checkmark") } else { Text(name(a)) }
                         }
                     }
-                    Button(tr("Add account"), systemImage: "person.badge.plus") { Task { await account.signIn() } }
-                    Button(tr("Sign out of %@", current.name), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { account.signOut() }
+                    Button(tr("Add account"), icon: "person.badge.plus") { Task { await account.signIn() } }
+                    Button(tr("Sign out of %@", current.name), icon: "rectangle.portrait.and.arrow.right", role: .destructive) { account.signOut() }
                 } label: { chip(tr("Switch account")) }
                 if !current.id.hasPrefix("google-") {
                     Button { Router.shared.open(.channel(ChannelRef(id: current.id, name: current.name, avatar: current.avatar))) } label: { chip(tr("View channel")) }
@@ -237,7 +237,7 @@ struct PlaylistCover: View {
 
 /// All your playlists, from "Show all".
 struct MyPlaylistsView: View {
-    @State private var account = GoogleAccount.shared
+    @ObservedObject private var account = GoogleAccount.shared
 
     var body: some View {
         List {
@@ -256,7 +256,7 @@ struct MyPlaylistsView: View {
     }
 
     private func item(_ p: PlaylistRef, _ subtitle: String, liked: Bool) -> some View {
-        NavigationLink(value: Route.playlist(p)) {
+        RouteRow(route: .playlist(p)) {
             HStack(spacing: 12) {
                 PlaylistCover(playlist: p, liked: liked).frame(width: 140).clipShape(RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 2) {
@@ -269,7 +269,7 @@ struct MyPlaylistsView: View {
 }
 
 struct HistoryView: View {
-    @State private var library = Library.shared
+    @ObservedObject private var library = Library.shared
     @State private var text = ""
     @State private var confirming = false
 
@@ -300,7 +300,7 @@ struct HistoryView: View {
 struct DownloadsView: View {
     /// Sound files only, or videos only.
     var audio = false
-    @State private var downloads = Downloads.shared
+    @ObservedObject private var downloads = Downloads.shared
     @AppStorage(Downloads.photosKey) private var toPhotos = false
 
     var body: some View {
@@ -333,13 +333,13 @@ struct DownloadsView: View {
                 .listRowInsets(EdgeInsets())
                 .swipeActions {
                     Button(tr("Delete"), role: .destructive) { downloads.delete(item) }
-                    ShareLink(item: downloads.url(item)) { Label(tr("Share"), systemImage: "square.and.arrow.up") }
+                    ShareButton(item: downloads.url(item)) { Label(tr("Share"), systemImage: "square.and.arrow.up") }
                 }
                 .contextMenu {
                     if !item.audioOnly {
                         Button { Task { await downloads.saveToPhotos(item) } } label: { Label(tr("Save to Photos"), systemImage: "photo.on.rectangle") }
                     }
-                    ShareLink(item: downloads.url(item)) { Label(tr("Share"), systemImage: "square.and.arrow.up") }
+                    ShareButton(item: downloads.url(item)) { Label(tr("Share"), systemImage: "square.and.arrow.up") }
                     Button { openFiles() } label: { Label(tr("Show in Files"), systemImage: "folder") }
                     Button(role: .destructive) { downloads.delete(item) } label: { Label(tr("Delete"), systemImage: "trash") }
                 }
@@ -374,7 +374,7 @@ struct DownloadsView: View {
 }
 
 struct WatchTimeView: View {
-    @State private var watchTime = WatchTime.shared
+    @ObservedObject private var watchTime = WatchTime.shared
 
     var body: some View {
         let week = watchTime.lastDays(7)
@@ -433,14 +433,14 @@ struct WatchTimeView: View {
         }
         .navigationTitle(tr("Watch time"))
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: watchTime.limitMinutes) { _, new in
+        .onChange(of: watchTime.limitMinutes) { new in
             if new > 0 { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
         }
     }
 }
 
 struct HiddenView: View {
-    @State private var filter = FeedFilter.shared
+    @ObservedObject private var filter = FeedFilter.shared
     @State private var word = ""
 
     var body: some View {
@@ -507,8 +507,8 @@ struct BackupFile: FileDocument {
 }
 
 struct SettingsView: View {
-    @State private var settings = SettingsStore.shared
-    @State private var updater = Updater.shared
+    @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var updater = Updater.shared
     @State private var exporting = false
     @State private var importing = false
     @State private var backup: BackupFile?
@@ -568,11 +568,16 @@ struct SettingsView: View {
                 Text(tr("Backups from the Android app work here too, and the other way around."))
             }
             Section {
-                NavigationLink(tr("Blocked and hidden"), value: Route.hidden)
-                NavigationLink(tr("Error log"), value: Route.errorLog)
+                RouteRow(tr("Blocked and hidden"), route: .hidden)
+                RouteRow(tr("Error log"), route: .errorLog)
             }
             Section {
-                LabeledContent(tr("Version"), value: updater.current)
+                HStack {
+                    Text(tr("Version"))
+                    Spacer()
+                    Text(updater.current).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
                 if let release = updater.available {
                     Button(tr("Update to %@", release.version)) { updater.install(release) }
                 } else {
@@ -585,7 +590,7 @@ struct SettingsView: View {
         .tint(.jengRed)
         .navigationTitle(tr("Settings"))
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: settings.value) { PlayerController.shared.applySettings() }
+        .onChange(of: settings.value) { _ in PlayerController.shared.applySettings() }
         .fileExporter(isPresented: $exporting, document: backup, contentType: .json, defaultFilename: Backup.fileName) { result in
             switch result {
             case .success: message = tr("Backup saved")
@@ -605,7 +610,7 @@ struct SettingsView: View {
 }
 
 struct ErrorLogView: View {
-    @State private var log = ErrorLog.shared
+    @ObservedObject private var log = ErrorLog.shared
 
     var body: some View {
         List {

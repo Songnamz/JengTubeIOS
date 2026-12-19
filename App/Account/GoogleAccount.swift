@@ -1,9 +1,8 @@
 import Foundation
-import Observation
 
 /// The Google accounts added to the app, the one in use, and what it has on YouTube.
-@MainActor @Observable
-final class GoogleAccount {
+@MainActor
+final class GoogleAccount: ObservableObject {
     static let shared = GoogleAccount()
 
     /// A YouTube channel: one Google account can have several.
@@ -35,16 +34,16 @@ final class GoogleAccount {
         var task: Task<SignIn.Tokens, Error>
     }
 
-    private var saved: Saved
-    private(set) var working = false
+    @Published private var saved: Saved
+    @Published private(set) var working = false
     /// Shown as an alert.
-    var problem: String?
+    @Published var problem: String?
     /// The current account's own playlists. nil until loaded.
-    private(set) var playlists: [PlaylistRef]?
-    @ObservationIgnored private var playlistsAt = Date.distantPast
-    @ObservationIgnored private var refreshTokens: [String: String]?
-    @ObservationIgnored private var live: Live?
-    @ObservationIgnored private var renewal: Renewal?
+    @Published private(set) var playlists: [PlaylistRef]?
+    private var playlistsAt = Date.distantPast
+    private var refreshTokens: [String: String]?
+    private var live: Live?
+    private var renewal: Renewal?
 
     private init() { saved = Storage.load(Saved.self, "google") ?? Saved() }
 

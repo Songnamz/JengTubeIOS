@@ -1,13 +1,12 @@
 import BackgroundTasks
 import Foundation
-import Observation
 import UserNotifications
 
 /// New videos from the channels you follow, from YouTube's public RSS feeds. Checked when you open
 /// the app and, with notifications on, whenever iOS lets the app run in the background (it decides
 /// when; a few times a day for an app you use daily).
-@MainActor @Observable
-final class Uploads {
+@MainActor
+final class Uploads: ObservableObject {
     static let shared = Uploads()
     nonisolated static let taskId = "xyz.jeng.jengtube.uploads"
 
@@ -26,8 +25,8 @@ final class Uploads {
         var notify = false
     }
 
-    private var saved: Saved
-    private(set) var checking = false
+    @Published private var saved: Saved
+    @Published private(set) var checking = false
 
     private init() { saved = Storage.load(Saved.self, "uploads") ?? Saved() }
 

@@ -1,6 +1,6 @@
 # JengTube for iOS
 
-The iPhone version of [JengTube](https://github.com/Songnamz/JengTube): a personal, ad-free YouTube client in English and Thai. It's a native SwiftUI app (iOS 17 or later), installed by sideloading and never published to a store.
+The iPhone version of [JengTube](https://github.com/Songnamz/JengTube): a personal, ad-free YouTube client in English and Thai. It's a native SwiftUI app (iOS 15 or later, so iPhone 6s and newer), installed by sideloading and never published to a store.
 
 ## Features
 

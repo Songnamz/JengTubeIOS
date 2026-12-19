@@ -68,7 +68,7 @@ enum InnerTube {
     static func post(_ endpoint: String, _ body: [String: Any]) async throws -> Node {
         let client: [String: Any] = [
             "clientName": "WEB", "clientVersion": version,
-            "hl": I18n.shared.thai ? "th" : "en", "gl": Locale.current.region?.identifier ?? "US",
+            "hl": I18n.shared.thai ? "th" : "en", "gl": Locale.current.regionId ?? "US",
         ]
         var full = body
         full["context"] = ["client": client]

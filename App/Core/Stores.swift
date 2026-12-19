@@ -1,5 +1,4 @@
 import Foundation
-import Observation
 
 /// One small JSON file per kind of data, in Application Support.
 enum Storage {
@@ -45,10 +44,10 @@ struct AppSettings: Codable, Equatable {
     static let qualities = [144, 240, 360, 480, 720, 1080, 1440, 2160]
 }
 
-@MainActor @Observable
-final class SettingsStore {
+@MainActor
+final class SettingsStore: ObservableObject {
     static let shared = SettingsStore()
-    var value: AppSettings {
+    @Published var value: AppSettings {
         didSet { if value != oldValue { Storage.save(value, "settings") } }
     }
 
@@ -58,15 +57,15 @@ final class SettingsStore {
 // MARK: - History and searches
 
 /// Watch history (with resume positions), searches, and videos that only play in the web player.
-@MainActor @Observable
-final class Library {
+@MainActor
+final class Library: ObservableObject {
     static let shared = Library()
 
     /// Newest first.
-    private(set) var history: [WatchEntry]
-    private(set) var searches: [SearchEntry]
+    @Published private(set) var history: [WatchEntry]
+    @Published private(set) var searches: [SearchEntry]
     /// Video id -> when it was added.
-    private(set) var webVideos: [String: Date]
+    @Published private(set) var webVideos: [String: Date]
 
     private init() {
         history = Storage.load([WatchEntry].self, "history") ?? []
@@ -158,13 +157,13 @@ final class Library {
 // MARK: - Channels
 
 /// Channels you follow on this phone, your own channel groups, and the signed-in account's subscriptions.
-@MainActor @Observable
-final class Channels {
+@MainActor
+final class Channels: ObservableObject {
     static let shared = Channels()
-    private(set) var followed: [ChannelRef]
-    private(set) var groups: [ChannelGroup]
+    @Published private(set) var followed: [ChannelRef]
+    @Published private(set) var groups: [ChannelGroup]
     /// A copy of what YouTube has; `GoogleAccount` keeps it up to date.
-    private(set) var subscriptions: [Subscription]
+    @Published private(set) var subscriptions: [Subscription]
 
     private init() {
         subscriptions = Storage.load([Subscription].self, "subscriptions") ?? []
@@ -282,8 +281,8 @@ final class Channels {
 // MARK: - Error log
 
 /// The last failures, for Settings > Error log. Stays on the phone.
-@MainActor @Observable
-final class ErrorLog {
+@MainActor
+final class ErrorLog: ObservableObject {
     static let shared = ErrorLog()
 
     struct Entry: Codable, Identifiable, Hashable {
@@ -293,7 +292,7 @@ final class ErrorLog {
         var detail: String
     }
 
-    private(set) var entries: [Entry]
+    @Published private(set) var entries: [Entry]
 
     private init() { entries = Storage.load([Entry].self, "errors") ?? [] }
 

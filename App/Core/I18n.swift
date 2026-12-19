@@ -1,15 +1,13 @@
 import Foundation
-import Observation
 
 /// The app's language: English text in the code is looked up in th.json when Thai is on.
-@Observable
-final class I18n {
+final class I18n: ObservableObject {
     static let shared = I18n()
     static let system = "system"
 
-    private(set) var choice: String
-    @ObservationIgnored private var isThai = false
-    @ObservationIgnored private let table: [String: String]
+    @Published private(set) var choice: String
+    private var isThai = false
+    private let table: [String: String]
 
     private init() {
         if let url = Bundle.main.url(forResource: "th", withExtension: "json"),

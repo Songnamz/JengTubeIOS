@@ -1,5 +1,4 @@
 import AVFoundation
-import Observation
 import Speech
 import SwiftUI
 
@@ -7,7 +6,7 @@ import SwiftUI
 /// language at a time, so there is a switch.
 struct VoiceSearchSheet: View {
     let found: (String) -> Void
-    @State private var listener = VoiceListener()
+    @StateObject private var listener = VoiceListener()
     @AppStorage("voiceLanguage") private var language = I18n.shared.thai ? "th-TH" : "en-US"
     @Environment(\.dismiss) private var dismiss
 
@@ -41,11 +40,11 @@ struct VoiceSearchSheet: View {
             .accessibilityLabel(listener.listening ? tr("Stop") : tr("Voice search"))
         }
         .padding(.vertical, 24)
-        .presentationDetents([.height(320)])
+        .sheetHeight(320)
         .onAppear { listener.start(language) }
         .onDisappear { listener.stop() }
-        .onChange(of: language) { _, new in listener.start(new) }
-        .onChange(of: listener.done) { _, done in if done { finish() } }
+        .onChange(of: language) { new in listener.start(new) }
+        .onChange(of: listener.done) { done in if done { finish() } }
     }
 
     private func finish() {
@@ -56,20 +55,20 @@ struct VoiceSearchSheet: View {
     }
 }
 
-@MainActor @Observable
-final class VoiceListener {
-    private(set) var text = ""
-    private(set) var listening = false
-    private(set) var problem: String?
-    private(set) var level = 0.0
+@MainActor
+final class VoiceListener: ObservableObject {
+    @Published private(set) var text = ""
+    @Published private(set) var listening = false
+    @Published private(set) var problem: String?
+    @Published private(set) var level = 0.0
     /// Set when you've stopped talking for a moment.
-    private(set) var done = false
+    @Published private(set) var done = false
 
-    @ObservationIgnored private let engine = AVAudioEngine()
-    @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
-    @ObservationIgnored private var task: SFSpeechRecognitionTask?
-    @ObservationIgnored private var silence: Task<Void, Never>?
-    @ObservationIgnored private var tapped = false
+    private let engine = AVAudioEngine()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private var silence: Task<Void, Never>?
+    private var tapped = false
 
     func start(_ language: String) {
         stop()
@@ -138,7 +137,7 @@ final class VoiceListener {
     private func waitForSilence(first: Bool = false) {
         silence?.cancel()
         silence = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(first ? 6 : 1.6))
+            try? await Task.sleep(seconds: first ? 6 : 1.6)
             guard !Task.isCancelled, let self, self.listening else { return }
             if self.text.isEmpty {
                 self.stop()
@@ -175,7 +174,10 @@ final class VoiceListener {
             SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0 == .authorized) }
         }
         guard speech else { return false }
-        return await AVAudioApplication.requestRecordPermission()
+        if #available(iOS 17, *) { return await AVAudioApplication.requestRecordPermission() }
+        return await withCheckedContinuation { c in
+            AVAudioSession.sharedInstance().requestRecordPermission { c.resume(returning: $0) }
+        }
     }
 
     private nonisolated static func loudness(_ buffer: AVAudioPCMBuffer) -> Double {

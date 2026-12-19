@@ -34,7 +34,7 @@ struct Avatar: View {
 
 struct Thumbnail: View {
     let video: VideoItem
-    @State private var library = Library.shared
+    @ObservedObject private var library = Library.shared
 
     var body: some View {
         Color.surface2
@@ -165,10 +165,10 @@ struct VideoMenuItems: View {
 
     var body: some View {
         Group {
-            Button(tr("Play next"), systemImage: "text.insert") { PlayerController.shared.enqueue(video, first: true) }
-            Button(tr("Add to queue"), systemImage: "text.append") { PlayerController.shared.enqueue(video, first: false) }
+            Button(tr("Play next"), icon: "text.insert") { PlayerController.shared.enqueue(video, first: true) }
+            Button(tr("Add to queue"), icon: "text.append") { PlayerController.shared.enqueue(video, first: false) }
             if !video.isLive {
-                Button(tr("Start mix"), systemImage: "dot.radiowaves.left.and.right") { PlayerController.shared.startMix(video) }
+                Button(tr("Start mix"), icon: "dot.radiowaves.left.and.right") { PlayerController.shared.startMix(video) }
             }
             Menu {
                 DownloadChoices(video: video)
@@ -176,19 +176,19 @@ struct VideoMenuItems: View {
                 Label(tr("Download"), systemImage: "arrow.down.circle")
             }
             if let url = URL(string: video.url) {
-                ShareLink(item: url) { Label(tr("Share"), systemImage: "square.and.arrow.up") }
+                ShareButton(item: url) { Label(tr("Share"), systemImage: "square.and.arrow.up") }
             }
             if GoogleAccount.shared.isSignedIn {
-                Button(tr("Save to playlist"), systemImage: "text.badge.plus") { Router.shared.saving = video }
+                Button(tr("Save to playlist"), icon: "text.badge.plus") { Router.shared.saving = video }
             }
             if let channel = video.channel {
-                Button(tr("Add to group"), systemImage: "folder.badge.plus") { Router.shared.grouping = channel }
+                Button(tr("Add to group"), icon: "folder.badge.plus") { Router.shared.grouping = channel }
             }
             Divider()
-            Button(tr("Not interested"), systemImage: "eye.slash") { FeedFilter.shared.hideVideo(video) }
+            Button(tr("Not interested"), icon: "eye.slash") { FeedFilter.shared.hideVideo(video) }
             if !video.channelName.isEmpty {
-                Button(tr("Don't recommend channel"), systemImage: "minus.circle") { FeedFilter.shared.dontRecommend(video) }
-                Button(tr("Block channel"), systemImage: "hand.raised", role: .destructive) {
+                Button(tr("Don't recommend channel"), icon: "minus.circle") { FeedFilter.shared.dontRecommend(video) }
+                Button(tr("Block channel"), icon: "hand.raised", role: .destructive) {
                     FeedFilter.shared.block(id: video.channelId, name: video.channelName, avatar: video.channelAvatar)
                 }
             }
@@ -264,12 +264,12 @@ struct Chip: View {
 
 struct GroupPicker: View {
     let channel: ChannelRef
-    @State private var channels = Channels.shared
+    @ObservedObject private var channels = Channels.shared
     @State private var name = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        NavStack {
             List {
                 ForEach(channels.groups) { group in
                     Toggle(group.name, isOn: Binding(
@@ -287,7 +287,7 @@ struct GroupPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(tr("Done")) { dismiss() } }
         }
-        .presentationDetents([.medium, .large])
+        .halfSheet()
     }
 
     private func create() {

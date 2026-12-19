@@ -8,8 +8,8 @@ struct HomeView: View {
     @State private var loaded: String?
     @State private var videos: [VideoItem]?
     @State private var error: String?
-    @State private var filter = FeedFilter.shared
-    @State private var library = Library.shared
+    @ObservedObject private var filter = FeedFilter.shared
+    @ObservedObject private var library = Library.shared
 
     var body: some View {
         ScrollView {
@@ -28,8 +28,8 @@ struct HomeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
-            ToolbarItem(placement: .topBarLeading) { BrandTitle() }
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarLeading) { BrandTitle() }
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
                 Button { Router.shared.open(.search) } label: { Image(systemName: "magnifyingglass") }
                     .accessibilityLabel(tr("Search"))
                 Button { Router.shared.open(.settings) } label: { Image(systemName: "gearshape") }
@@ -105,7 +105,7 @@ struct HomeView: View {
 // MARK: - Subscriptions
 
 struct SubscriptionsView: View {
-    @State private var channels = Channels.shared
+    @ObservedObject private var channels = Channels.shared
     @State private var importing = false
 
     var body: some View {
@@ -125,7 +125,7 @@ struct SubscriptionsView: View {
         .task { await GoogleAccount.shared.sync(olderThan: 10 * 60) }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Button(tr("Import subscriptions"), systemImage: "square.and.arrow.down") { importing = true }
+            Button(tr("Import subscriptions"), icon: "square.and.arrow.down") { importing = true }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
             do {
@@ -168,7 +168,7 @@ func readPicked(_ url: URL) throws -> Data {
 
 struct GroupView: View {
     let groupId: String
-    @State private var channels = Channels.shared
+    @ObservedObject private var channels = Channels.shared
     @State private var renaming = false
     @State private var name = ""
     @Environment(\.dismiss) private var dismiss
@@ -183,7 +183,11 @@ struct GroupView: View {
                 Menu {
                     Button(tr("Rename")) {
                         name = group?.name ?? ""
-                        renaming = true
+                        if #available(iOS 16, *) {
+                            renaming = true
+                        } else {
+                            askForText(tr("Rename"), text: name, placeholder: tr("Name")) { channels.renameGroup(groupId, $0) }
+                        }
                     }
                     Menu(tr("Remove channel")) {
                         ForEach(group?.channels ?? []) { c in
@@ -215,7 +219,7 @@ struct FeedList<Header: View>: View {
     @State private var videos: [VideoItem]?
     @State private var loaded: [String] = []
     @State private var error: String?
-    @State private var filter = FeedFilter.shared
+    @ObservedObject private var filter = FeedFilter.shared
 
     var body: some View {
         ScrollView {
@@ -269,8 +273,8 @@ struct SearchView: View {
     @State private var searching = false
     @State private var opened = false
     @State private var suggestions: [String] = []
-    @State private var library = Library.shared
-    @State private var filter = FeedFilter.shared
+    @ObservedObject private var library = Library.shared
+    @ObservedObject private var filter = FeedFilter.shared
 
     var body: some View {
         Group {
@@ -279,7 +283,7 @@ struct SearchView: View {
         .background(Color.base)
         .navigationTitle(tr("Search"))
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $text, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: tr("Search YouTube or paste a link"))
+        .searchField($text, focused: $searching, prompt: tr("Search YouTube or paste a link"))
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
         .onAppear {
@@ -288,7 +292,7 @@ struct SearchView: View {
             searching = true
         }
         .onSubmit(of: .search) { search(text) }
-        .onChange(of: text) { _, new in
+        .onChange(of: text) { new in
             if new != submitted { submitted = nil }
         }
         .task(id: text) {
@@ -298,7 +302,7 @@ struct SearchView: View {
                 suggestions = []
                 return
             }
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await Task.sleep(seconds: 0.25)
             guard !Task.isCancelled else { return }
             let found = await YouTubeService.suggestions(query)
             if !Task.isCancelled { suggestions = found }
@@ -434,7 +438,7 @@ struct SearchFilterSheet: View {
 
     var body: some View {
         let videosOnly = filters.kind == .channels || filters.kind == .playlists
-        NavigationStack {
+        NavStack {
             Form {
                 Section {
                     Picker(tr("Type"), selection: $filters.kind) {
@@ -473,8 +477,8 @@ struct SearchFilterSheet: View {
             .navigationTitle(tr("Filters"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button(tr("Reset")) { filters = SearchFilters() } }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarLeading) { Button(tr("Reset")) { filters = SearchFilters() } }
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button(tr("Apply")) {
                         apply(filters)
                         dismiss()
@@ -482,6 +486,6 @@ struct SearchFilterSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .halfSheet()
     }
 }

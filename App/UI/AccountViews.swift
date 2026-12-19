@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Who's signed in, with a menu to switch; or the button to sign in.
 struct AccountRow: View {
-    @State private var account = GoogleAccount.shared
+    @ObservedObject private var account = GoogleAccount.shared
 
     var body: some View {
         if let current = account.current {
@@ -16,8 +16,8 @@ struct AccountRow: View {
                         }
                     }
                 }
-                Button(tr("Add account"), systemImage: "person.badge.plus") { signIn() }
-                Button(tr("Sign out of %@", current.name), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { account.signOut() }
+                Button(tr("Add account"), icon: "person.badge.plus") { signIn() }
+                Button(tr("Sign out of %@", current.name), icon: "rectangle.portrait.and.arrow.right", role: .destructive) { account.signOut() }
             } label: {
                 HStack(spacing: 12) {
                     Avatar(url: current.avatar, name: current.name, size: 44)
@@ -54,8 +54,8 @@ struct AccountRow: View {
 /// Subscribe on YouTube when signed in, else follow on this phone. Nothing for your own channel.
 struct FollowChip: View {
     let channel: ChannelRef
-    @State private var channels = Channels.shared
-    @State private var account = GoogleAccount.shared
+    @ObservedObject private var channels = Channels.shared
+    @ObservedObject private var account = GoogleAccount.shared
     @State private var busy = false
 
     var body: some View {
@@ -83,7 +83,7 @@ struct FollowChip: View {
 /// Like and dislike, for the signed-in account.
 struct RatingButtons: View {
     let videoId: String
-    @State private var account = GoogleAccount.shared
+    @ObservedObject private var account = GoogleAccount.shared
     @State private var rating = Rating.none
     @State private var busy = false
 
@@ -139,7 +139,7 @@ struct RatingButtons: View {
 /// Pick one of your playlists for a video, or make a new one.
 struct SaveToPlaylistSheet: View {
     let video: VideoItem
-    @State private var account = GoogleAccount.shared
+    @ObservedObject private var account = GoogleAccount.shared
     @State private var name = ""
     @State private var busy = false
     @State private var loaded = false
@@ -148,7 +148,7 @@ struct SaveToPlaylistSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        NavStack {
             List {
                 if let error { Text(error).font(.subheadline).foregroundStyle(Color.jengRed) }
                 HStack {
@@ -179,7 +179,7 @@ struct SaveToPlaylistSheet: View {
                 loaded = true
             }
         }
-        .presentationDetents([.medium, .large])
+        .halfSheet()
     }
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }

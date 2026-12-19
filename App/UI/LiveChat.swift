@@ -1,13 +1,13 @@
 import SwiftUI
 
 /// A live stream's chat, updating by itself while it's on screen.
-@MainActor @Observable
-final class LiveChatState {
+@MainActor
+final class LiveChatState: ObservableObject {
     enum Status { case loading, open, off, failed }
 
-    private(set) var messages: [ChatMessage] = []
-    private(set) var status = Status.loading
-    @ObservationIgnored private var token: String?
+    @Published private(set) var messages: [ChatMessage] = []
+    @Published private(set) var status = Status.loading
+    private var token: String?
 
     /// Keeps fetching new messages until cancelled (the chat left the screen).
     func run(_ videoId: String) async {
@@ -35,7 +35,7 @@ final class LiveChatState {
                 failures += 1
             }
             if failures > 0 { wait = min(30, 3 * pow(2, Double(min(failures, 4)))) }
-            try? await Task.sleep(for: .seconds(wait))
+            try? await Task.sleep(seconds: wait)
         }
     }
 
@@ -49,7 +49,7 @@ final class LiveChatState {
 
 struct LiveChatPanel: View {
     let videoId: String
-    @State private var chat = LiveChatState()
+    @StateObject private var chat = LiveChatState()
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -63,14 +63,22 @@ struct LiveChatPanel: View {
                 Text(note).font(.caption).foregroundStyle(.secondary).padding([.horizontal, .bottom], 12)
             } else {
                 Divider()
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(chat.messages) { row($0) }
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            ForEach(chat.messages) { row($0).id($0.id) }
+                        }
+                        .padding(12)
                     }
-                    .padding(12)
+                    // Stays at the newest message, unless you scroll up to read older ones.
+                    .scrollAnchoredToBottom()
+                    .onChange(of: chat.messages.last?.id) { last in
+                        // Before iOS 17: always to the newest.
+                        if #unavailable(iOS 17) {
+                            if let last { scroll.scrollTo(last, anchor: .bottom) }
+                        }
+                    }
                 }
-                // Stays at the newest message, unless you scroll up to read older ones.
-                .defaultScrollAnchor(.bottom)
                 .frame(height: 380)
             }
         }
@@ -94,7 +102,7 @@ struct LiveChatPanel: View {
     private func row(_ m: ChatMessage) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Avatar(url: m.avatar, name: m.author, size: 24)
-            (Text(m.author).fontWeight(.semibold).foregroundStyle(m.byOwner ? Color(hex: 0xFFD600) : Color.secondary) + Text("  " + m.text))
+            (Text(m.author).fontWeight(.semibold).foregroundColor(m.byOwner ? Color(hex: 0xFFD600) : Color.secondary) + Text("  " + m.text))
                 .font(.caption)
         }
     }

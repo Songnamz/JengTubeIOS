@@ -63,7 +63,8 @@ struct RootView: View {
         ZStack {
             TabView(selection: $router.tab) {
                 page(.home, "Home", "house.fill") { HomeView() }
-                page(.subscriptions, "Subscriptions", "play.square.stack.fill") { SubscriptionsView() }
+                // "play.square.stack" is new in iOS 16: older phones showed no icon at all.
+                page(.subscriptions, "Subscriptions", symbol("play.square.stack.fill", "rectangle.stack.badge.play.fill", "play.rectangle.fill")) { SubscriptionsView() }
                 page(.notifications, "Notifications", "bell.fill", badge: uploads.unread) { NotificationsView() }
                 page(.library, "You", "person.crop.circle.fill", picture: profilePicture) { LibraryView() }
             }
@@ -116,7 +117,10 @@ struct RootView: View {
                 await account.sync()
                 await uploads.checkIfDue()
             }
-            if phase == .background { uploads.schedule() }
+            if phase == .background {
+                uploads.schedule()
+                Storage.flush()
+            }
         }
     }
 

@@ -11,6 +11,11 @@ extension Task where Success == Never, Failure == Never {
     }
 }
 
+/// The first SF Symbol this iOS has. A symbol newer than the phone draws nothing, with no error.
+func symbol(_ names: String...) -> String {
+    names.first { UIImage(systemName: $0) != nil } ?? names.last ?? "questionmark"
+}
+
 /// A navigation stack without a path, as in sheets.
 struct NavStack<Content: View>: View {
     @ViewBuilder let content: () -> Content

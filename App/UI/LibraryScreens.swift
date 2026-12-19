@@ -213,7 +213,7 @@ struct PlaylistCover: View {
             } else {
                 Color.surface2.overlay {
                     if let url = playlist.thumbnailURL.flatMap({ URL(string: $0) }) {
-                        AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
+                        RemoteImage(url: url, points: 300) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
                     } else {
                         Image(systemName: "list.triangle").font(.title)
                     }

@@ -18,7 +18,7 @@ struct Avatar: View {
     var size: CGFloat = 36
 
     var body: some View {
-        AsyncImage(url: url.flatMap { URL(string: $0) }) { image in
+        RemoteImage(url: url.flatMap { URL(string: $0) }, points: size) { image in
             image.resizable().scaledToFill()
         } placeholder: {
             ZStack {
@@ -40,7 +40,7 @@ struct Thumbnail: View {
         Color.surface2
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
-                AsyncImage(url: video.thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
+                RemoteImage(url: video.thumbnail, points: ImageStore.thumbnailPoints) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
             }
             .clipped()
             .overlay(alignment: .bottomTrailing) {

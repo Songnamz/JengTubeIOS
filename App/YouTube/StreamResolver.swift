@@ -15,13 +15,84 @@ final class StreamResolver {
     }
 
     private let youtube: YouTube
+    private let lock = NSLock()
+    private var hlsLookup: Task<URL?, Error>?
+    private var streamsLookup: Task<[YouTubeKit.Stream], Error>?
 
     init(_ videoId: String) { youtube = YouTube(videoID: videoId) }
 
+    // MARK: Reuse
+
+    /// Recent videos' resolvers: what they found is reused, so opening a video again (or the next one,
+    /// looked up while this one plays) skips asking YouTube. Links last about 6 hours; these an hour.
+    private static var recent: [String: (resolver: StreamResolver, made: Date)] = [:]
+    private static let recentLock = NSLock()
+
+    static func shared(_ videoId: String) -> StreamResolver {
+        recentLock.lock()
+        defer { recentLock.unlock() }
+        let now = Date()
+        if let hit = recent[videoId], now.timeIntervalSince(hit.made) < 3600 { return hit.resolver }
+        recent = recent.filter { now.timeIntervalSince($0.value.made) < 3600 }
+        if recent.count > 30, let oldest = recent.min(by: { $0.value.made < $1.value.made }) { recent[oldest.key] = nil }
+        let made = StreamResolver(videoId)
+        recent[videoId] = (made, now)
+        return made
+    }
+
+    /// Links that stopped working: the next call asks YouTube again.
+    static func forget(_ videoId: String) {
+        recentLock.lock()
+        recent[videoId] = nil
+        recentLock.unlock()
+    }
+
+    /// Looks up a video that's probably next, in the background.
+    static func prefetch(_ videoId: String) {
+        let resolver = shared(videoId)
+        Task.detached(priority: .utility) { _ = try? await resolver.hlsURL() }
+    }
+
+    /// Runs `body` holding the lock (not from async code directly: Swift doesn't allow that).
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
+    }
+
+    /// One lookup for everyone asking; a failed one is tried again next time.
+    private func hlsURL() async throws -> URL? {
+        let task = locked { () -> Task<URL?, Error> in
+            if let running = hlsLookup { return running }
+            let made = Task { [youtube] in try await youtube.livestreams.first?.url }
+            hlsLookup = made
+            return made
+        }
+        do { return try await task.value } catch {
+            locked { hlsLookup = nil }
+            throw error
+        }
+    }
+
+    private func allStreams() async throws -> [YouTubeKit.Stream] {
+        let task = locked { () -> Task<[YouTubeKit.Stream], Error> in
+            if let running = streamsLookup { return running }
+            let made = Task { [youtube] in try await youtube.streams }
+            streamsLookup = made
+            return made
+        }
+        do { return try await task.value } catch {
+            locked { streamsLookup = nil }
+            throw error
+        }
+    }
+
+    // MARK: Items
+
     /// One manifest with every quality; AVPlayer adapts. The only way to play live videos.
     func hls(maxHeight: Int) async throws -> AVPlayerItem {
-        guard let url = try await youtube.livestreams.first?.url else { throw Failure.noHLS }
-        let item = AVPlayerItem(url: url)
+        guard let url = try await hlsURL() else { throw Failure.noHLS }
+        let item = AVPlayerItem(asset: AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false]))
         item.preferredMaximumResolution = Self.size(maxHeight)
         return item
     }
@@ -39,7 +110,7 @@ final class StreamResolver {
     }
 
     func pick(maxHeight: Int) async throws -> (video: YouTubeKit.Stream, audio: YouTubeKit.Stream?) {
-        let playable = try await youtube.streams.filter(\.isNativelyPlayable)
+        let playable = try await allStreams().filter(\.isNativelyPlayable)
         func best(_ list: [YouTubeKit.Stream]) -> YouTubeKit.Stream? {
             let fitting = list.filter { ($0.videoResolution ?? 0) <= maxHeight }
             return fitting.max { ($0.videoResolution ?? 0, $0.bitrate ?? 0) < ($1.videoResolution ?? 0, $1.bitrate ?? 0) }
@@ -55,7 +126,7 @@ final class StreamResolver {
     }
 
     func audio() async throws -> YouTubeKit.Stream {
-        guard let audio = Self.bestAudio(try await youtube.streams.filter(\.isNativelyPlayable)) else { throw Failure.noStreams }
+        guard let audio = Self.bestAudio(try await allStreams().filter(\.isNativelyPlayable)) else { throw Failure.noStreams }
         return audio
     }
 

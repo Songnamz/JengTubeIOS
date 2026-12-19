@@ -12,6 +12,22 @@ final class CoreTests: XCTestCase {
         }
     }
 
+    /// Thai Hits is ordered by these.
+    func testViewCounts() {
+        XCTAssertEqual(Recommendations.viewCount("1.2M views"), 1_200_000, accuracy: 1)
+        XCTAssertEqual(Recommendations.viewCount("345K views"), 345_000, accuracy: 1)
+        XCTAssertEqual(Recommendations.viewCount("1,234,567 views"), 1_234_567, accuracy: 1)
+        XCTAssertEqual(Recommendations.viewCount("12 views"), 12, accuracy: 1)
+        XCTAssertEqual(Recommendations.viewCount("2B views"), 2_000_000_000, accuracy: 1)
+        XCTAssertEqual(Recommendations.viewCount("การดู 1.2 ล้าน ครั้ง"), 1_200_000, accuracy: 1)
+        XCTAssertEqual(Recommendations.viewCount("การดู 3.5 แสน ครั้ง"), 350_000, accuracy: 1)
+        XCTAssertEqual(Recommendations.viewCount("การดู 4 หมื่น ครั้ง"), 40_000, accuracy: 1)
+        XCTAssertEqual(Recommendations.viewCount("การดู 1.1 พันล้าน ครั้ง"), 1_100_000_000, accuracy: 1)
+        XCTAssertEqual(Recommendations.viewCount("No views"), 0, accuracy: 1)
+        XCTAssertEqual(Recommendations.viewCount(nil), 0, accuracy: 1)
+        XCTAssertEqual(Recommendations.categories.map(\.id).prefix(2), [Recommendations.forYou, Recommendations.thaiHits])
+    }
+
     func testClock() {
         XCTAssertEqual(Format.clock(3723), "1:02:03")
         XCTAssertEqual(Format.clock(65.9), "1:05")

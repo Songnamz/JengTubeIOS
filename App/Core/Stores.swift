@@ -8,7 +8,12 @@ enum Storage {
         return base
     }()
 
+    /// Saving happens here, in order, so the screens never wait for the disk.
+    private static let writer = DispatchQueue(label: "xyz.jeng.jengtube.storage", qos: .utility)
+
     static func load<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
+        // A save still on its way is written first.
+        writer.sync {}
         let url = directory.appendingPathComponent(name + ".json")
         guard let data = try? Data(contentsOf: url) else { return nil }
         if let value = try? JSONDecoder().decode(type, from: data) { return value }
@@ -20,9 +25,15 @@ enum Storage {
     }
 
     static func save<T: Encodable>(_ value: T, _ name: String) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
-        try? data.write(to: directory.appendingPathComponent(name + ".json"), options: .atomic)
+        let url = directory.appendingPathComponent(name + ".json")
+        writer.async {
+            guard let data = try? JSONEncoder().encode(value) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
     }
+
+    /// Waits until everything asked for is on disk (before the app is suspended).
+    static func flush() { writer.sync {} }
 }
 
 // MARK: - Settings
@@ -62,7 +73,9 @@ final class Library: ObservableObject {
     static let shared = Library()
 
     /// Newest first.
-    @Published private(set) var history: [WatchEntry]
+    @Published private(set) var history: [WatchEntry] { didSet { reindex() } }
+    /// Video id -> place in `history`, so every thumbnail finds its progress at once.
+    private var places: [String: Int] = [:]
     @Published private(set) var searches: [SearchEntry]
     /// Video id -> when it was added.
     @Published private(set) var webVideos: [String: Date]
@@ -71,6 +84,13 @@ final class Library: ObservableObject {
         history = Storage.load([WatchEntry].self, "history") ?? []
         searches = Storage.load([SearchEntry].self, "searches") ?? []
         webVideos = Storage.load([String: Date].self, "web_videos") ?? [:]
+        reindex()
+    }
+
+    private func reindex() {
+        var map = [String: Int](minimumCapacity: history.count)
+        for (i, e) in history.enumerated() where map[e.id] == nil { map[e.id] = i }
+        places = map
     }
 
     var unfinished: [WatchEntry] {
@@ -80,7 +100,10 @@ final class Library: ObservableObject {
         }.prefix(15))
     }
 
-    func entry(_ id: String) -> WatchEntry? { history.first { $0.id == id } }
+    func entry(_ id: String) -> WatchEntry? {
+        guard let i = places[id], i < history.count else { return nil }
+        return history[i]
+    }
 
     func record(_ video: VideoItem, position: Double) {
         history.removeAll { $0.id == video.id }

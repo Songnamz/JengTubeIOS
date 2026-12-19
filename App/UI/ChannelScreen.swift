@@ -50,7 +50,7 @@ struct ChannelView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let banner = page?.banner, let url = URL(string: banner) {
-                AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.clear.frame(height: 60) }
+                RemoteImage(url: url, points: 800) { $0.resizable().scaledToFit() } placeholder: { Color.clear.frame(height: 60) }
             }
             HStack(spacing: 14) {
                 Avatar(url: channel.avatar, name: channel.name, size: 64)
@@ -257,7 +257,7 @@ private struct ShortCard: View {
     var body: some View {
         Color.surface2
             .aspectRatio(9 / 16, contentMode: .fit)
-            .overlay { AsyncImage(url: video.thumbnail) { $0.resizable().scaledToFill() } placeholder: { Color.clear } }
+            .overlay { RemoteImage(url: video.thumbnail, points: 300) { $0.resizable().scaledToFill() } placeholder: { Color.clear } }
             .overlay(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(video.title).font(.caption.weight(.semibold)).lineLimit(2)
@@ -348,6 +348,6 @@ private struct PostBody: View {
     }
 
     private func picture<V: View>(_ url: String, @ViewBuilder _ content: @escaping (Image) -> V) -> some View {
-        AsyncImage(url: URL(string: url)) { content($0) } placeholder: { Color.surface2.frame(minHeight: 180) }
+        RemoteImage(url: URL(string: url), points: 600) { content($0) } placeholder: { Color.surface2.frame(minHeight: 180) }
     }
 }

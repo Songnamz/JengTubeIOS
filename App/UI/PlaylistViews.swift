@@ -15,7 +15,7 @@ struct PlaylistThumbnail: View {
         Color.surface2
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
-                AsyncImage(url: playlist.thumbnailURL.flatMap { URL(string: $0) }) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
+                RemoteImage(url: playlist.thumbnailURL.flatMap { URL(string: $0) }, points: 420) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
             }
             .clipped()
             .overlay(alignment: .bottomTrailing) {

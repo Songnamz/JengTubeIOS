@@ -308,7 +308,7 @@ final class PlayerController: ObservableObject {
 
     private func makeItem(_ stage: Stage, _ video: VideoItem) async throws -> AVPlayerItem {
         let height = SettingsStore.shared.value.quality
-        let resolver = self.resolver ?? StreamResolver(video.id)
+        let resolver = self.resolver ?? StreamResolver.shared(video.id)
         self.resolver = resolver
         switch stage {
         case .file(let url): return AVPlayerItem(url: url)
@@ -343,6 +343,7 @@ final class PlayerController: ObservableObject {
             if item.duration.isIndefinite, current?.isLive == false { current?.isLive = true }
             syncNativeState()
             updateNowPlaying()
+            prefetchNext()
         case .failed:
             if let e = item.error { ErrorLog.shared.add("Player \(current?.id ?? "")", e) }
             if position > resumeAt + 5 { recover() } else { nextStage() }
@@ -372,6 +373,7 @@ final class PlayerController: ObservableObject {
         recoveries += 1
         resumeAt = position
         resolver = nil
+        StreamResolver.forget(video.id)
         stages = plan(video)
         nextStage()
     }
@@ -387,6 +389,7 @@ final class PlayerController: ObservableObject {
         wantsToPlay = true
         loadTask?.cancel()
         resolver = nil
+        StreamResolver.forget(video.id)
         stages = plan(video)
         nextStage()
         if details == nil { loadExtras(video) }
@@ -441,6 +444,7 @@ final class PlayerController: ObservableObject {
                 guard let self, !Task.isCancelled, self.current?.id == video.id else { return }
                 self.details = d
                 self.fillIn(d)
+                if !self.isLoading { self.prefetchNext() }
             } catch {
                 if !Task.isCancelled { ErrorLog.shared.add("Video details \(video.id)", error) }
             }
@@ -453,6 +457,13 @@ final class PlayerController: ObservableObject {
             })
         }
         sideTasks.append(Task { [weak self] in
+            // Captions and the seek-bar pictures wait until the video plays (up to 4 s): on older
+            // phones these lookups slow the start of the video itself.
+            for _ in 0..<8 {
+                guard let self, !Task.isCancelled else { return }
+                if !self.isLoading { break }
+                try? await Task.sleep(seconds: 0.5)
+            }
             do {
                 let extras = try await YouTubeService.playerExtras(video.id)
                 guard let self, !Task.isCancelled, self.current?.id == video.id else { return }
@@ -463,6 +474,13 @@ final class PlayerController: ObservableObject {
                 if !Task.isCancelled { ErrorLog.shared.add("Captions \(video.id)", error) }
             }
         })
+    }
+
+    /// Looks up the video that plays next, so it starts at once.
+    private func prefetchNext() {
+        guard let next = nextVideo, next.id != current?.id, Downloads.shared.file(for: next.id) == nil,
+              !Library.shared.needsWebPlayer(next.id) else { return }
+        StreamResolver.prefetch(next.id)
     }
 
     /// Videos opened from a link only have an id until now.

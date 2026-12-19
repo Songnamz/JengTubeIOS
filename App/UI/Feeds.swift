@@ -90,6 +90,8 @@ struct HomeView: View {
         do {
             let list = try await Recommendations.load(wanted)
             guard wanted == category, !Task.isCancelled else { return }
+            // The first pictures download while the list is drawn.
+            ImageStore.shared.prefetch(list.prefix(8).compactMap(\.thumbnail), pixels: ImageStore.pixels(ImageStore.thumbnailPoints))
             videos = list
             error = nil
             loaded = wanted.id

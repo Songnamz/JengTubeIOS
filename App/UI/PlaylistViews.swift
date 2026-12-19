@@ -220,14 +220,13 @@ struct PlayingPlaylistSheet: View {
             .navigationTitle(player.playlist?.title ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                // A mix has no end to loop from, and is already mixed.
-                if let list = player.playlist, !list.isMix {
-                    ToolbarItem(placement: .navigationBarLeading) {
+                // A mix has no end to loop from, and is already mixed. (The check is inside the item:
+                // iOS 15 can't leave toolbar items out.)
+                ToolbarItemGroup(placement: .navigationBarLeading) {
+                    if let list = player.playlist, !list.isMix {
                         Button { player.setPlaylistShuffle(!list.shuffled) } label: { Image(systemName: "shuffle") }
                             .tint(list.shuffled ? Color.jengRed : Color.secondary)
                             .accessibilityLabel(tr("Shuffle"))
-                    }
-                    ToolbarItem(placement: .navigationBarLeading) {
                         Button { player.setPlaylistLoop(!list.loop) } label: { Image(systemName: "repeat") }
                             .tint(list.loop ? Color.jengRed : Color.secondary)
                             .accessibilityLabel(tr("Loop playlist"))

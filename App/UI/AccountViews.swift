@@ -80,7 +80,7 @@ struct FollowChip: View {
     }
 }
 
-/// Like and dislike, for the signed-in account.
+/// Like, for the signed-in account.
 struct RatingButtons: View {
     let videoId: String
     @ObservedObject private var account = GoogleAccount.shared
@@ -95,7 +95,6 @@ struct RatingButtons: View {
     var body: some View {
         HStack(spacing: 14) {
             button(.like, "hand.thumbsup", tr("Like"))
-            button(.dislike, "hand.thumbsdown", tr("Dislike"))
         }
         .font(.subheadline)
         .padding(.horizontal, 12)

@@ -398,7 +398,8 @@ final class PlayerController: ObservableObject {
         StreamResolver.forget(video.id)
         stages = plan(video)
         nextStage()
-        if details == nil { loadExtras(video) }
+        // Details made up only of the channel row (see findChannel) are looked up again too.
+        if details?.title == nil { loadExtras(video) }
     }
 
     /// Settings sheet: play this video in YouTube's own page instead.
@@ -459,15 +460,19 @@ final class PlayerController: ObservableObject {
 
     private func loadExtras(_ video: VideoItem) {
         sideTasks.append(Task { [weak self] in
+            var found: VideoDetails?
             do {
                 let d = try await YouTubeService.details(video.id)
                 guard let self, !Task.isCancelled, self.current?.id == video.id else { return }
                 self.details = d
                 self.fillIn(d)
                 if !self.isLoading { self.prefetchNext() }
+                found = d
             } catch {
                 if !Task.isCancelled { ErrorLog.shared.add("Video details \(video.id)", error) }
             }
+            guard found?.channel?.avatar == nil || found?.subscribers == nil else { return }
+            await self?.findChannel(video, details: found)
         })
         if SettingsStore.shared.value.sponsorBlock {
             sideTasks.append(Task { [weak self] in
@@ -494,6 +499,27 @@ final class PlayerController: ObservableObject {
                 if !Task.isCancelled { ErrorLog.shared.add("Captions \(video.id)", error) }
             }
         })
+    }
+
+    /// The channel row's picture, subscribers and button, from the channel's own page, when the
+    /// details didn't load or came without them.
+    private func findChannel(_ video: VideoItem, details found: VideoDetails?) async {
+        var ref = found?.channel ?? current?.channel
+        if ref == nil { ref = await YouTubeService.owner(video.id) }
+        guard var channel = ref, !Task.isCancelled, current?.id == video.id else { return }
+        let page = try? await YouTubeService.channel(channel.id)
+        guard !Task.isCancelled, current?.id == video.id else { return }
+        if channel.name.isEmpty { channel.name = page?.ref.name ?? "" }
+        channel.avatar = channel.avatar ?? page?.ref.avatar
+        var d = details ?? VideoDetails()
+        d.channel = channel
+        if d.subscribers == nil, let facts = page?.facts {
+            let parts = facts.components(separatedBy: " · ")
+            d.subscribers = parts.first { $0.localizedCaseInsensitiveContains("subscri") || $0.contains("ผู้ติดตาม") }
+                ?? parts.first { !$0.hasPrefix("@") && $0.rangeOfCharacter(from: .decimalDigits) != nil }
+        }
+        details = d
+        fillIn(d)
     }
 
     /// Looks up the video that plays next, so it starts at once.

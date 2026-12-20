@@ -67,7 +67,7 @@ enum Captions {
         if data.isEmpty { return [] }
         let events = try JSONDecoder().decode(Document.self, from: data).events ?? []
         var lines = events.compactMap { e -> CaptionLine? in
-            let text = (e.segs ?? []).compactMap(\.utf8).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = clean((e.segs ?? []).compactMap(\.utf8).joined())
             guard let start = e.tStartMs, !text.isEmpty else { return nil }
             return CaptionLine(start: start / 1000, end: (start + max(500, e.dDurationMs ?? 0)) / 1000, text: text)
         }
@@ -76,6 +76,13 @@ enum Captions {
             lines[i].end = lines[i + 1].start
         }
         return lines
+    }
+
+    /// Without sound labels such as [เพลง], [Music] or [ปรบมือ]: only what's said or sung.
+    static func clean(_ text: String) -> String {
+        text.replacingOccurrences(of: "\\[[^\\]]*\\]", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "[ \\t]{2,}", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// The line at `time`, or nil. Lines are in time order.

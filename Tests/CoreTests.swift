@@ -77,6 +77,18 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Captions.line(at: 2.9, in: lines)?.text, "hello world")
         XCTAssertEqual(Captions.line(at: 3.1, in: lines)?.text, "next")
         XCTAssertNil(Captions.line(at: 9, in: lines))
+
+        let sung = #"{"events":[{"tStartMs":0,"segs":[{"utf8":"[เพลง]"}]},{"tStartMs":1000,"segs":[{"utf8":"[Music] รักเธอ  [ปรบมือ]"}]}]}"#
+        XCTAssertEqual(try Captions.parse(Data(sung.utf8)).map(\.text), ["รักเธอ"])
+    }
+
+    func testTranslatedCaptionsAreAdded() {
+        let asr = CaptionTrack(language: "th", name: "ไทย", url: URL(string: "https://example.com/t?v=a&kind=asr")!, translated: false, automatic: true)
+        let all = YouTubeService.withTranslations([asr])
+        XCTAssertEqual(all.map(\.language), ["th", "en"])
+        XCTAssertEqual(all.last?.url.absoluteString, "https://example.com/t?v=a&kind=asr&tlang=en")
+        XCTAssertTrue(all.last?.translated == true)
+        XCTAssertEqual(YouTubeService.withTranslations([]).count, 0)
     }
 
     func testCaptionTrackPrefersTheVideosOwn() {

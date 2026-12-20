@@ -95,6 +95,9 @@ final class PlayerController: ObservableObject {
     private var triedNormalPlayer = false
     private var resumeAfterInterruption = false
     private var extending = false
+    /// The last video's item, kept paused while the next one loads so the PiP window stays open.
+    private var heldItem: AVPlayerItem?
+    private var holding: Bool { heldItem != nil && av.currentItem === heldItem }
 
     private init() {
         surface.playerLayer.player = av
@@ -275,6 +278,7 @@ final class PlayerController: ObservableObject {
         watchdog?.cancel()
         statusObserver = nil
         guard !stages.isEmpty else {
+            dropHeldItem()
             stage = nil
             isLoading = false
             isPlaying = false
@@ -287,6 +291,7 @@ final class PlayerController: ObservableObject {
         surface.showWeb(next == .web ? webPlayer().view : nil)
         if next == .web {
             av.replaceCurrentItem(with: nil)
+            heldItem = nil
             webPlayer().load(video.id, at: resumeAt)
             startWatchdog(seconds: 40)
             return
@@ -328,6 +333,7 @@ final class PlayerController: ObservableObject {
             Task { @MainActor in self?.itemStatusChanged(item) }
         }
         av.replaceCurrentItem(with: item)
+        heldItem = nil
         if resumeAt > 0 { av.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600)) }
         if wantsToPlay { av.playImmediately(atRate: Float(speed)) }
         startWatchdog(seconds: 25)
@@ -414,16 +420,30 @@ final class PlayerController: ObservableObject {
         sideTasks = []
         statusObserver = nil
         resolver = nil
-        av.replaceCurrentItem(with: nil)
+        if pip?.isPictureInPictureActive == true, stage != .web, av.currentItem != nil {
+            // Without an item the PiP window closes: keep the old picture until the next is ready.
+            heldItem = av.currentItem
+            av.pause()
+        } else {
+            dropHeldItem()
+            av.replaceCurrentItem(with: nil)
+        }
         if stage == .web { web?.stop() }
         stage = nil
         isPlaying = false
+    }
+
+    private func dropHeldItem() {
+        guard heldItem != nil else { return }
+        if holding { av.replaceCurrentItem(with: nil) }
+        heldItem = nil
     }
 
     func close() {
         savePosition()
         WatchTime.shared.save()
         tearDown()
+        dropHeldItem()
         surface.showWeb(nil)
         current = nil
         queue = []
@@ -553,7 +573,8 @@ final class PlayerController: ObservableObject {
             finishedCurrent = false
             seek(to: 0)
         }
-        if isWeb { web?.play() } else { av.playImmediately(atRate: Float(speed)) }
+        // While the last video is held, the next one starts by itself when it's ready.
+        if isWeb { web?.play() } else if !holding { av.playImmediately(atRate: Float(speed)) }
     }
 
     func pause() {
@@ -568,7 +589,7 @@ final class PlayerController: ObservableObject {
         finishedCurrent = false
         if isWeb {
             web?.seek(target)
-        } else if av.currentItem?.status == .readyToPlay {
+        } else if !holding, av.currentItem?.status == .readyToPlay {
             let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
             av.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance)
         } else {
@@ -656,13 +677,18 @@ final class PlayerController: ObservableObject {
 
     private func syncNativeState() {
         guard let stage, stage != .web, av.currentItem != nil else { return }
+        if holding {
+            // The PiP window's play button would start the last video again.
+            if av.timeControlStatus != .paused { av.pause() }
+            return
+        }
         isPlaying = av.timeControlStatus == .playing
         isLoading = av.timeControlStatus == .waitingToPlayAtSpecifiedRate || av.currentItem?.status == .unknown
         updateNowPlaying()
     }
 
     private func nativeTick(_ seconds: Double) {
-        guard !isWeb, seconds.isFinite, av.currentItem?.status == .readyToPlay else { return }
+        guard !isWeb, !holding, seconds.isFinite, av.currentItem?.status == .readyToPlay else { return }
         if let d = av.currentItem?.duration, d.isNumeric { duration = d.seconds }
         tick(seconds)
     }

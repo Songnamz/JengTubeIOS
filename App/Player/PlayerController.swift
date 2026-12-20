@@ -95,6 +95,8 @@ final class PlayerController: ObservableObject {
     private var triedNormalPlayer = false
     private var resumeAfterInterruption = false
     private var extending = false
+    /// The caption list for this video has arrived (it can be empty).
+    private var captionsLoaded = false
     /// The last video's item, kept paused while the next one loads so the PiP window stays open.
     private var heldItem: AVPlayerItem?
     private var holding: Bool { heldItem != nil && av.currentItem === heldItem }
@@ -234,6 +236,7 @@ final class PlayerController: ObservableObject {
         skipNotice = nil
         offeredSegment = nil
         captionTracks = []
+        captionsLoaded = false
         lines1 = []
         lines2 = []
         captionError = nil
@@ -493,6 +496,7 @@ final class PlayerController: ObservableObject {
                 let extras = try await YouTubeService.playerExtras(video.id)
                 guard let self, !Task.isCancelled, self.current?.id == video.id else { return }
                 self.captionTracks = extras.captions
+                self.captionsLoaded = true
                 self.storyboard = extras.storyboard
                 self.reloadCaptions()
             } catch {
@@ -580,11 +584,32 @@ final class PlayerController: ObservableObject {
     /// All lines for "Search in this video": what's on screen, or the best track there is.
     func transcript() async throws -> [CaptionLine] {
         if !lines1.isEmpty { return lines1 }
-        let preferred = I18n.shared.thai ? "th" : "en"
-        guard let track = captionTracks.first(where: { !$0.translated && !$0.automatic })
-            ?? captionTracks.first(where: { !$0.translated })
-            ?? Captions.track(preferred, in: captionTracks) else { return [] }
-        return try await Captions.load(track)
+        if !lines2.isEmpty { return lines2 }
+        guard let id = current?.id else { return [] }
+        // Opened before the caption list arrived, or that lookup failed: ask for it now.
+        if !captionsLoaded {
+            let extras = try await YouTubeService.playerExtras(id)
+            guard current?.id == id else { return [] }
+            captionTracks = extras.captions
+            if storyboard == nil { storyboard = extras.storyboard }
+            captionsLoaded = true
+        }
+        // The video's own captions, then automatic ones, then a translation: the first that has lines.
+        let own = captionTracks.filter { !$0.translated }
+        let translated = Captions.track(I18n.shared.thai ? "th" : "en", in: captionTracks).map { [$0] } ?? []
+        var failure: Error?
+        for track in own.filter({ !$0.automatic }) + own.filter(\.automatic) + translated {
+            do {
+                let lines = try await Captions.load(track)
+                if !lines.isEmpty { return lines }
+            } catch let limited as Captions.RateLimited {
+                throw limited
+            } catch {
+                failure = error
+            }
+        }
+        if let failure { throw failure }
+        return []
     }
 
     // MARK: Controls

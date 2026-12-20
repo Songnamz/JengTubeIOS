@@ -579,12 +579,12 @@ struct SettingsView: View {
                 }
                 .accessibilityElement(children: .combine)
                 if let release = updater.available {
-                    Button(tr("Update to %@", release.version)) { updater.install(release) }
+                    Button(updater.downloading ? tr("Downloading…") : tr("Update to %@", release.version)) { updater.install(release) }.disabled(updater.downloading)
                 } else {
                     Button(updater.checking ? tr("Checking…") : tr("Check for updates")) { Task { await updater.check() } }.disabled(updater.checking)
                 }
             } footer: {
-                Text(tr("Updates open in KSign. Install over this app, with the same certificate and bundle ID, to keep your data."))
+                Text(tr("Updates open in the app you install with (TrollStore, KSign, Scarlet…). Install over this app, with the same certificate and bundle ID, to keep your data."))
             }
         }
         .tint(.jengRed)

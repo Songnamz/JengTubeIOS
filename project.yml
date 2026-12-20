@@ -49,6 +49,7 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        LSApplicationQueriesSchemes: [apple-magnifier, ksign, scarlet, esign, feather, sidestore, altstore]
         CFBundleURLTypes:
           - CFBundleURLName: xyz.jeng.jengtube
             CFBundleURLSchemes: [jengtube]

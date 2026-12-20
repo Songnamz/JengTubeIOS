@@ -42,7 +42,7 @@ GitHub builds an **unsigned** IPA. SideStore or AltStore signs it with your own 
    `https://github.com/Songnamz/JengTubeIOS/releases/latest/download/apps.json`
 3. Install JengTube from that source. You can also download the IPA from **Releases** and open it with SideStore or AltStore.
 
-**With KSign:** download the IPA from **Releases**, then import, sign and install it. Later versions are offered in the app (also in Settings > Check for updates). Keep the same certificate and bundle ID, so the update replaces the app and keeps its data.
+**With TrollStore, KSign, Scarlet, ESign or Feather:** download the IPA from **Releases** and install it. Later versions are offered in the app (also in Settings > Check for updates): tap Update and pick the installer on your phone, or "Download and open in another app" to send the IPA to any app that signs it. For TrollStore, turn on its URL scheme in TrollStore's settings first. Keep the same certificate and bundle ID, so the update replaces the app and keeps its data.
 
 With a free Apple ID, the app has to be refreshed every 7 days and you can have 3 sideloaded apps at a time. With a paid Apple Developer account it lasts a year.
 

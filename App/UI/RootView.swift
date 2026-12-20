@@ -105,7 +105,7 @@ struct RootView: View {
             Button(tr("Update")) { updater.install(release) }
             Button(tr("Later"), role: .cancel) { updater.later() }
         } message: { release in
-            Text(tr("JengTube %@ is ready.", release.version) + " " + tr("KSign opens and downloads it. Sign and install it there.") + "\n\n" + String(release.notes.prefix(600)))
+            Text(tr("JengTube %@ is ready.", release.version) + " " + tr("Choose the app that installs it, such as TrollStore, KSign or Scarlet.") + "\n\n" + String(release.notes.prefix(600)))
         }
         .task(id: account.current?.avatar) { profilePicture = await Self.round(account.current?.avatar) }
         .onOpenURL { url in

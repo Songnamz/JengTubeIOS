@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 /// New versions from this repo's GitHub Releases. iOS doesn't let an app install anything itself, so
-/// the update is handed to KSign, which downloads, signs and installs it over this one.
+/// the update is handed to an installer on the phone (TrollStore, KSign, Scarlet…), or shared as a file.
 @MainActor
 final class Updater: ObservableObject {
     static let shared = Updater()
@@ -52,12 +52,88 @@ final class Updater: ObservableObject {
         offered = nil
     }
 
+    /// An app that installs IPAs, and the link that hands it one. Every scheme here is also listed under
+    /// LSApplicationQueriesSchemes in project.yml, or iOS says it isn't there.
+    enum Installer: String, CaseIterable {
+        case trollStore = "TrollStore", kSign = "KSign", scarlet = "Scarlet", eSign = "ESign", feather = "Feather", sideStore = "SideStore", altStore = "AltStore"
+
+        var name: String { rawValue }
+
+        var scheme: String {
+            switch self {
+            case .trollStore: return "apple-magnifier"
+            case .kSign: return "ksign"
+            case .scarlet: return "scarlet"
+            case .eSign: return "esign"
+            case .feather: return "feather"
+            case .sideStore: return "sidestore"
+            case .altStore: return "altstore"
+            }
+        }
+
+        func url(for ipa: URL) -> URL? {
+            let plain = ipa.absoluteString, query = Updater.encoded(ipa)
+            switch self {
+            case .trollStore: return URL(string: "apple-magnifier://install?url=" + query)
+            case .kSign: return URL(string: "ksign://install/" + plain)
+            case .scarlet: return URL(string: "scarlet://install=" + plain)
+            case .eSign: return URL(string: "esign://install?url=" + query)
+            case .feather: return URL(string: "feather://install/" + plain)
+            case .sideStore: return URL(string: "sidestore://install?url=" + query)
+            case .altStore: return URL(string: "altstore://install?url=" + query)
+            }
+        }
+    }
+
+    nonisolated static func encoded(_ url: URL) -> String {
+        url.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? url.absoluteString
+    }
+
+    @Published private(set) var downloading = false
+
+    /// Asks which installer on this phone gets the update. With none, the IPA is downloaded and shared.
     func install(_ release: Release) {
         offered = nil
         let app = UIApplication.shared
-        app.open(Self.handOff(release.ipa)) { opened in
-            // KSign isn't on this phone: get the file, for whichever app signs it.
-            if !opened { app.open(release.ipa) }
+        let found = Installer.allCases.filter { i in
+            guard let probe = URL(string: i.scheme + "://") else { return false }
+            return app.canOpenURL(probe)
+        }
+        let sheet = UIAlertController(title: tr("Update to %@", release.version), message: tr("Install it with:"), preferredStyle: .actionSheet)
+        for installer in found {
+            sheet.addAction(UIAlertAction(title: installer.name, style: .default) { [weak self] _ in
+                guard let url = installer.url(for: release.ipa) else { return }
+                app.open(url) { opened in if !opened { self?.share(release) } }
+            })
+        }
+        sheet.addAction(UIAlertAction(title: tr("Download and open in another app"), style: .default) { [weak self] _ in self?.share(release) })
+        sheet.addAction(UIAlertAction(title: tr("Cancel"), style: .cancel))
+        // From an alert or a menu, it has to close first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            guard let top = topViewController() else { return }
+            sheet.popoverPresentationController?.sourceView = top.view
+            top.present(sheet, animated: true)
+        }
+    }
+
+    /// Downloads the IPA here, then the share sheet offers it to whichever app signs it.
+    func share(_ release: Release) {
+        guard !downloading else { return }
+        downloading = true
+        PlayerController.shared.show(tr("Downloading JengTube %@…", release.version))
+        Task {
+            defer { self.downloading = false }
+            do {
+                let (temp, response) = try await URLSession.shared.download(from: release.ipa)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+                let file = FileManager.default.temporaryDirectory.appendingPathComponent("JengTube-\(release.version).ipa")
+                try? FileManager.default.removeItem(at: file)
+                try FileManager.default.moveItem(at: temp, to: file)
+                presentShareSheet(file)
+            } catch {
+                ErrorLog.shared.add("Update download", error)
+                PlayerController.shared.show(error.localizedDescription)
+            }
         }
     }
 
@@ -82,6 +158,4 @@ final class Updater: ObservableObject {
     }
 
     nonisolated static func isNewer(_ a: String, than b: String) -> Bool { a.compare(b, options: .numeric) == .orderedDescending }
-
-    nonisolated static func handOff(_ ipa: URL) -> URL { URL(string: "ksign://install/" + ipa.absoluteString) ?? ipa }
 }

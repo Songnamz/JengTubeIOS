@@ -161,7 +161,9 @@ final class PagesTests: XCTestCase {
         let json = #"{"apps":[{"versions":[{"version":"0.1.12","localizedDescription":"New","downloadURL":"https://github.com/a/b/JengTube-0.1.12.ipa","size":5}]}]}"#
         let release = try XCTUnwrap(Updater.parse(Data(json.utf8)))
         XCTAssertEqual(release.version, "0.1.12")
-        XCTAssertEqual(Updater.handOff(release.ipa).absoluteString, "ksign://install/https://github.com/a/b/JengTube-0.1.12.ipa")
+        func link(_ i: Updater.Installer) -> String? { i.url(for: release.ipa)?.absoluteString }
+        XCTAssertEqual(link(.kSign), "ksign://install/https://github.com/a/b/JengTube-0.1.12.ipa")
+        XCTAssertEqual(link(.trollStore), "apple-magnifier://install?url=https%3A%2F%2Fgithub.com%2Fa%2Fb%2FJengTube-0.1.12.ipa")
         XCTAssertNil(Updater.parse(Data("{}".utf8)))
         XCTAssertTrue(Updater.isNewer("0.1.12", than: "0.1.9"))
         XCTAssertFalse(Updater.isNewer("0.1.9", than: "0.1.9"))
